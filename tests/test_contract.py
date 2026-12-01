@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 import pytest
 
+from steam_backlog_mcp import backlog_query
 from steam_backlog_mcp.client import BacklogClient, BacklogError, Conflict
 from steam_backlog_mcp.config import Settings
 from steam_backlog_mcp.sim.fake_backlog import FakeBacklog
@@ -305,6 +306,30 @@ def test_external_export_counts_as_running(target: Target) -> None:
     assert r.status_code == 409 and r.json()["origin"] == "external"
 
 
+# --------------------------------------------------------------------------- §6.9 score weights
+def _save_weights(target: Target, weights: dict[str, float]) -> None:
+    if target.fake is not None:
+        target.fake.set_weights(weights)
+    else:
+        assert target.put("/api/prefs", {"weights": weights}).status_code == 200
+
+
+def test_prefs_weights(target: Target) -> None:
+    r = target.get("/api/prefs")
+    if target.api < 2:
+        assert r.status_code == 404
+        return
+    assert r.status_code == 200
+    body = r.json()
+    assert body == {"weights": dict.fromkeys(backlog_query.WEIGHT_KEYS, 1), "default": True}
+    tag = r.headers.get("etag")
+    assert tag is not None and target.get("/api/prefs", headers={"If-None-Match": tag}).status_code == 304
+    _save_weights(target, {"deck": 1.5})
+    body = target.get("/api/prefs").json()
+    assert body["weights"]["deck"] == 1.5 and body["weights"]["play"] == 1 and body["default"] is False
+    assert set(body["weights"]) == set(backlog_query.WEIGHT_KEYS)
+
+
 # --------------------------------------------------------------------------- the client against each server
 @pytest.mark.anyio
 async def test_client_library_is_cached_by_etag(target: Target) -> None:
@@ -370,6 +395,19 @@ async def test_client_export_availability(target: Target) -> None:
         f = await c.features()
         assert f.api == c.api
         assert (f.library_etag, f.conditional_puts, f.previous_values) == ((c.api == 2,) * 3)
+    finally:
+        await c.aclose()
+
+
+@pytest.mark.anyio
+async def test_client_reads_the_saved_weights(target: Target) -> None:
+    c = BacklogClient(Settings(url=target.url))
+    try:
+        assert await c.weights() == backlog_query.DEFAULT_WEIGHTS
+        if target.api >= 2:
+            _save_weights(target, {"metacritic": 0, "next": 0.5})
+            w = await c.weights()
+            assert (w["metacritic"], w["next"], w["deck"]) == (0, 0.5, 1)
     finally:
         await c.aclose()
 

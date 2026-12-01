@@ -23,6 +23,13 @@ score = play + deck + length + metacritic + Deck playtime + controller + Up next
 - **Unknown is never bad**: a missing length, Metacritic score or Deck rating adds 0.
 - Points are added exactly, with no rounding.
 
+## Weights
+
+The user can scale each term on the dashboard (from 0, switched off, to 3; Up next from 0.5 to 2).
+Each term's points above are multiplied by its weight; the table shows the default, 1 for every term.
+This server uses the saved weights, so its scores and order match the dashboard's. A game's
+`score_breakdown` shows each term's weighted points, which always add up to its score.
+
 ## Ranking
 
 - **Couch picks** are backlog games (not played 2 h+, and not in Skip or Done) that pass the

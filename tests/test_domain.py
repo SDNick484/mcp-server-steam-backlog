@@ -16,6 +16,7 @@ from steam_backlog_mcp import backlog_query, domain
 from steam_backlog_mcp.sim.fake_backlog import FIXTURE
 
 VECTORS = json.loads((Path(__file__).parent / "fixtures" / "score_vectors.json").read_text(encoding="utf-8"))
+W = domain.DEFAULT_WEIGHTS  # the page's weights when none are saved
 
 
 def games() -> list[domain.Game]:
@@ -51,24 +52,46 @@ def test_typed_constants_match_backlog_query() -> None:
 def test_score_matches_the_page(v: dict[str, Any]) -> None:
     g = domain.normalize(v["game"])
     exp = v["expected"]
-    assert domain.score(g, v["lane"]) == pytest.approx(exp["score"], abs=VECTORS["tolerance"])
+    assert domain.score(g, v["lane"], weights=W) == pytest.approx(exp["score"], abs=VECTORS["tolerance"])
     assert domain.play_state(g) == exp["playState"]
     assert domain.length_hours(g) == exp["lengthHours"]
     # The breakdown adds up to the score, and leaves out zero terms.
-    terms = domain.score_breakdown(g, v["lane"])
+    terms = domain.score_breakdown(g, v["lane"], weights=W)
     assert sum(t.points for t in terms) == pytest.approx(exp["score"], abs=VECTORS["tolerance"])
     assert all(t.points != 0 for t in terms if t.term != "play")
 
 
+@pytest.mark.parametrize("ws", VECTORS["weightSets"], ids=lambda ws: ws["name"])
+def test_weighted_score_matches_the_page(ws: dict[str, Any]) -> None:
+    """The page re-scores the same games under saved weights; every term here matches, point for point."""
+    games_by_id = {v["id"]: v for v in VECTORS["vectors"]}
+    for exp in ws["expected"]:
+        v = games_by_id[exp["id"]]
+        g = domain.normalize(v["game"])
+        assert domain.score(g, v["lane"], weights=ws["weights"]) == pytest.approx(
+            exp["score"], abs=VECTORS["tolerance"]
+        )
+        terms = domain.score_breakdown(g, v["lane"], weights=ws["weights"])
+        got = [(t.term, t.points) for t in terms if t.points != 0]
+        assert got == [(k, pytest.approx(p, abs=VECTORS["tolerance"])) for k, p in exp["terms"] if p != 0]
+
+
 def test_vectors_cover_every_term() -> None:
-    seen = {t.term for v in VECTORS["vectors"] for t in domain.score_breakdown(domain.normalize(v["game"]), v["lane"])}
+    seen = {
+        t.term
+        for v in VECTORS["vectors"]
+        for t in domain.score_breakdown(domain.normalize(v["game"]), v["lane"], weights=W)
+    }
     assert seen == {"play", "deck", "length", "metacritic", "deck_played", "controller", "next"}
     assert len(VECTORS["vectors"]) >= 30
 
 
 def test_explain_reads_like_the_design_doc() -> None:
     g = domain.normalize(raw(deck=3, hltb={"main": 8, "extra": 13, "complete": 22}, metacritic=86))
-    assert domain.explain(domain.score_breakdown(g, "")) == "never played +30, Verified +30, 8 h +18, MC 86 +5.5"
+    assert (
+        domain.explain(domain.score_breakdown(g, "", weights=W))
+        == "never played +30, Verified +30, 8 h +18, MC 86 +5.5"
+    )
 
 
 # --------------------------------------------------------------------------- normalize
@@ -95,7 +118,7 @@ def test_len_bucket(hours: float | None, bucket: str) -> None:
 # --------------------------------------------------------------------------- filters
 def find(f: domain.Filters, triage: dict[int, str] | None = None, notes: dict[int, str] | None = None,
          **kw: Any) -> domain.FindResult:  # fmt: skip
-    return domain.find(games(), f, triage or {}, notes or {}, **kw)
+    return domain.find(games(), f, triage or {}, notes or {}, **{"weights": W, **kw})
 
 
 def names(r: domain.FindResult) -> set[str]:
@@ -178,13 +201,13 @@ def test_nothing_found_relaxes_weakest_first() -> None:
 # --------------------------------------------------------------------------- picks and Up next
 def test_picks_rank_like_the_page() -> None:
     gs = games()
-    top = domain.picks(gs, domain.Filters(), {}, {})
-    scores = [domain.score(g, "") for g in top]
+    top = domain.picks(gs, domain.Filters(), {}, {}, weights=W)
+    scores = [domain.score(g, "", weights=W) for g in top]
     assert scores == sorted(scores, reverse=True)
     assert all(domain.in_backlog(g, {}) for g in top)
     # Ties keep export order (the page's stable sort).
     for a, b in zip(top, top[1:], strict=False):
-        if domain.score(a, "") == domain.score(b, ""):
+        if domain.score(a, "", weights=W) == domain.score(b, "", weights=W):
             assert a.export_index < b.export_index
 
 
@@ -192,17 +215,19 @@ def test_next_bonus_does_not_force_first() -> None:
     """D9: a weak Up next game can rank below a strong untriaged one, exactly as on the page."""
     gs = games()
     tri = {1085660: "next"}  # Destiny 2: tried, Unsupported on the Deck, no length: 22 - 45 + 4 + 100 = 81
-    top = domain.picks(gs, domain.Filters(), tri, {})
-    assert domain.score(by_name(gs, "Destiny 2"), "next") == 81
-    assert top[0].name == "Portal" and domain.score(top[0], "") == 95.5
+    top = domain.picks(gs, domain.Filters(), tri, {}, weights=W)
+    assert domain.score(by_name(gs, "Destiny 2"), "next", weights=W) == 81
+    assert top[0].name == "Portal" and domain.score(top[0], "", weights=W) == 95.5
     assert [g.name for g in top].index("Destiny 2") > 0
-    assert "Destiny 2" not in {g.name for g in domain.picks(gs, domain.Filters(), tri, {}, exclude_next=True)}
+    assert "Destiny 2" not in {
+        g.name for g in domain.picks(gs, domain.Filters(), tri, {}, exclude_next=True, weights=W)
+    }
 
 
 def test_next_queue_and_move() -> None:
     gs = games()
     tri = {620: "next", 400: "next", 753640: "next"}
-    q = [g.appid for g in domain.next_queue(gs, tri, [753640])]
+    q = [g.appid for g in domain.next_queue(gs, tri, [753640], weights=W)]
     assert q[0] == 753640 and set(q) == {620, 400, 753640}
     assert domain.move([1, 2, 3], 3, 1) == [3, 1, 2]
     assert domain.move([1, 2, 3], 1, 99) == [2, 3, 1]

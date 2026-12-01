@@ -32,8 +32,9 @@ jobs:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     env:
       # The contract tests also run against a real backlog_server.py from steam-backlog-triage,
-      # pinned to its main after PR #12 (CLAUDE.md and the pin). Bump it when the contract changes.
-      BACKLOG_REF: 4d0b53c3c11d88e6afb5b513572d32d78ca9f24c
+      # pinned to its main after PR #20 (score weights, GET /api/prefs). Bump it when the contract changes;
+      # it usually moves with query.lock.
+      BACKLOG_REF: 8ee42b270b5041b740e3be9ac346113fdd0dd08b
       BACKLOG_REQUIRE_REAL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,15 +56,17 @@ jobs:
           git init -q /tmp/sbt
           git -C /tmp/sbt fetch -q --depth 1 https://github.com/SDNick484/steam-backlog-triage.git "$BACKLOG_REF"
           git -C /tmp/sbt checkout -q FETCH_HEAD
-          node scripts/gen_score_vectors.mjs /tmp/sbt/backlog.html /tmp/vectors.json
+          # Triage owns the generator (tests/gen_score_vectors.mjs); run its copy at the same commit.
+          node /tmp/sbt/tests/gen_score_vectors.mjs /tmp/sbt/backlog.html /tmp/vectors.json
           python - <<'PY'
           import json
           a = json.load(open("tests/fixtures/score_vectors.json"))
           b = json.load(open("/tmp/vectors.json"))
           assert a["source"]["functionsSha256"] == b["source"]["functionsSha256"], (
-              "backlog.html's score() changed: regenerate tests/fixtures/score_vectors.json in both repos"
+              "backlog.html's score() changed: copy steam-backlog-triage's tests/score_vectors.json here"
           )
           assert a["vectors"] == b["vectors"]
+          assert a["weightSets"] == b["weightSets"]
           print("score vectors match backlog.html")
           PY
 

@@ -60,10 +60,12 @@ reasoning behind non-obvious changes instead of only making them.
 - **The MCP never touches the backlog's files.** It's a client of `backlog_server.py`; one writer.
 - **The page is the reference.** The chain is `backlog.html` → `backlog_query.py` (steam-backlog-triage,
   parity-tested there) → vendored here. A scoring or filter change starts in steam-backlog-triage;
-  regenerate `tests/fixtures/score_vectors.json` with `scripts/gen_score_vectors.mjs` and copy it to both
-  repos. CI fails if the page's `score()` no longer matches the vectors. `BACKLOG_REF` (CI) and `query.lock`
+  triage regenerates its `tests/score_vectors.json` (its `tests/gen_score_vectors.mjs`); copy it to
+  `tests/fixtures/score_vectors.json` here. CI fails if the page's `score()` no longer matches the vectors. `BACKLOG_REF` (CI) and `query.lock`
   usually move together.
 - **Picks are ranked by score alone**, like the page (decision D9 in the contract). Never pin Up next first.
+- **Scores use the weights saved on the dashboard** (`GET /api/prefs`, contract §6.9), read with every
+  `view()`; a 404 means the defaults. Every score, sort and ranking takes `weights=`: never default it.
 - **Writes never guess**: every game argument goes through `domain.resolve`; anything but exactly one
   match returns `not_resolved` with candidates and writes nothing.
 - **Every write** honors dry run (before anything is sent), spends from the write bucket after validation,

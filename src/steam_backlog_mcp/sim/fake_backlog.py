@@ -27,6 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .. import backlog_query
+
 LANES = {"", "next", "someday", "skip", "done"}
 NOTE_MAX = 2000
 ORDER_MAX = 5000
@@ -72,6 +74,11 @@ class FakeBacklog:
         self.triage: dict[str, str] = {}
         self.notes: dict[str, str] = {}
         self.order: list[int] = []
+        # The couch-score weights as prefs.json holds them (absent keys are 1). API 1 servers predate them:
+        # GET /api/prefs is a 404 there, as it is on any server from before the weights.
+        self.weights: dict[str, Any] = {}
+        self.has_prefs = api >= 2
+        self.prefs_body: Any = None  # test hook: served verbatim instead, as if prefs.json held anything
         self.requests: list[tuple[str, str, dict[str, str]]] = []
         self.lock = threading.Lock()
         self.conflicts_left = 0
@@ -128,6 +135,10 @@ class FakeBacklog:
         with self.lock:
             self.order = list(order)
 
+    def set_weights(self, weights: Mapping[str, Any]) -> None:
+        with self.lock:
+            self.weights = dict(weights)
+
     def writes(self) -> list[tuple[str, str, dict[str, str]]]:
         return [r for r in self.requests if r[0] in ("PUT", "POST")]
 
@@ -144,6 +155,13 @@ class FakeBacklog:
     def resource(self, path: str) -> bytes | None:
         if path == "/api/library":
             return self.library_bytes()
+        if path == "/api/prefs":
+            if not self.has_prefs:
+                return None
+            if self.prefs_body is not None:
+                return self.small_bytes(self.prefs_body)
+            weights, _ = backlog_query.clean_weights(self.weights)
+            return self.small_bytes({"weights": weights, "default": backlog_query.is_default_weights(weights)})
         value = {"/api/triage": self.triage, "/api/notes": self.notes, "/api/order": self.order}[path]
         return self.small_bytes(value)
 
@@ -265,11 +283,11 @@ def _handler(app: FakeBacklog) -> type[BaseHTTPRequestHandler]:
             path = self._record()
             if path == "/healthz":
                 return self.send(200, b"ok", "text/plain")
-            if path in ("/api/library", "/api/triage", "/api/notes", "/api/order"):
+            if path in ("/api/library", "/api/triage", "/api/notes", "/api/order", "/api/prefs"):
                 with app.lock:
                     body = app.resource(path)
                 if body is None:
-                    return self.json(404, {"error": "no export yet"})
+                    return self.json(404, {"error": "no export yet" if path == "/api/library" else "not found"})
                 tag = etag(body)
                 inm = self.headers.get("If-None-Match")
                 if app.api >= 2 and inm is not None:

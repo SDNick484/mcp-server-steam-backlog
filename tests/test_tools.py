@@ -174,6 +174,37 @@ async def test_suggest_picks_explains_from_the_breakdown(fake: FakeBacklog) -> N
     assert all(p["play_state"] != "played" for p in r["picks"])
 
 
+async def test_scores_use_the_weights_saved_on_the_dashboard(fake: FakeBacklog) -> None:
+    # Everything but the play term switched off: Portal drops from 95.5 to its play points alone.
+    fake.set_weights({"deck": 0, "length": 0, "metacritic": 0, "controller": 0})
+    r = await call("backlog_suggest_picks", {"count": 3, "deck": ["verified"]})
+    top = r["picks"][0]
+    assert top["score"] == 30 and top["score_explained"] == "never played +30"
+    assert [t["term"] for t in top["score_breakdown"]] == ["play"]
+    lookup = await call("backlog_get_game", {"game": "Portal"})
+    assert lookup["game"]["score"] == 30 and lookup["game"]["score_explained"] == "never played +30"
+    # A doubled deck weight reorders the list: Verified games gain 30 more points each.
+    fake.set_weights({"deck": 2})
+    r = await call("backlog_find_games", {"sort": "score", "limit": 1})
+    assert r["games"][0]["name"] == "Portal" and r["games"][0]["score"] == 125.5
+
+
+async def test_a_server_without_prefs_scores_with_the_defaults(fake: FakeBacklog) -> None:
+    fake.has_prefs = False  # a backlog_server.py from before the weights: GET /api/prefs is a 404
+    r = await call("backlog_suggest_picks", {"count": 1, "deck": ["verified"]})
+    assert r["picks"][0]["score"] == 95.5
+
+
+async def test_a_bad_weight_from_the_server_counts_as_1(fake: FakeBacklog, caplog: pytest.LogCaptureFixture) -> None:
+    fake.prefs_body = {"weights": {"deck": "lots", "length": 0, "bogus": 2}}
+    r = await call("backlog_suggest_picks", {"count": 1, "deck": ["verified"]})
+    assert r["picks"][0]["score_explained"] == "never played +30, Verified +30, MC 90 +7.5, full controller support +4"
+    assert "deck: not a number" in caplog.text and "lots" not in caplog.text  # what was wrong, never the value
+    fake.prefs_body = ["not", "an", "object"]
+    r = await call("backlog_suggest_picks", {"count": 1, "deck": ["verified"]})
+    assert r["picks"][0]["score"] == 95.5
+
+
 async def test_suggest_picks_with_next_and_relaxation(fake: FakeBacklog) -> None:
     fake.set_lane(1085660, "next")  # Destiny 2: 81 with the bonus
     r = await call("backlog_suggest_picks", {"count": 20})
