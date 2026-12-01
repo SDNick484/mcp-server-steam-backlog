@@ -250,6 +250,24 @@ class BacklogClient:
         raw, etag = await self._get_small("/api/order")
         return Versioned(_order_list(raw), etag)
 
+    async def weights(self) -> dict[str, float]:
+        """The couch-score weights saved on the dashboard (GET /api/prefs), so scores here match the page's.
+
+        A server from before the weights (404) scores with the defaults, as its page does. The body is read
+        tolerantly, like the server reads prefs.json: a bad or missing weight counts as 1, and the problem
+        is logged, never sent to the model.
+        """
+        resp = await self._request("GET", "/api/prefs")
+        if resp.status_code == 404:
+            return dict(domain.DEFAULT_WEIGHTS)
+        if resp.status_code != 200:
+            raise self._fail(resp, "GET /api/prefs")
+        raw = self._json(resp)
+        weights, problems = domain.clean_weights(raw.get("weights") if isinstance(raw, dict) else None)
+        if problems:
+            log.warning("GET /api/prefs: %s; using 1 for those", "; ".join(problems))
+        return weights
+
     # ------------------------------------------------------------------ writes
     async def _put(self, path: str, body: Mapping[str, Any], if_match: str | None) -> httpx.Response:
         headers = {"If-Match": if_match} if if_match else {}

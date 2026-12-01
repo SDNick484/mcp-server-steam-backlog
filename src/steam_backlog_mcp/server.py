@@ -152,6 +152,8 @@ class View:
     order: list[int]
     triage_etag: str | None = None
     order_etag: str | None = None
+    # The couch-score weights saved on the dashboard: every score here uses them, so the MCP ranks as the page does.
+    weights: domain.Weights = field(default_factory=lambda: dict(domain.DEFAULT_WEIGHTS))
 
 
 async def view(*, order: bool = False) -> View:
@@ -160,7 +162,8 @@ async def view(*, order: bool = False) -> View:
     t = await c.triage()
     n = await c.notes()
     o = await c.order() if order else None
-    return View(lib, t.value, n.value, o.value if o else [], t.etag, o.etag if o else None)
+    w = await c.weights()
+    return View(lib, t.value, n.value, o.value if o else [], t.etag, o.etag if o else None, w)
 
 
 def _spend(bucket: TokenBucket, n: int, what: str) -> None:
@@ -428,12 +431,12 @@ def register_read_tools(server: MCPServer) -> None:
             reviews, play_state, lane, has_note, include_unknown,
         )  # fmt: skip
         v = await view()
-        res = domain.find(v.lib.games, f, v.triage, v.notes, sort=sort, backlog_only=backlog_only)
+        res = domain.find(v.lib.games, f, v.triage, v.notes, sort=sort, backlog_only=backlog_only, weights=v.weights)
         page = res.games[offset : offset + limit]
         return m.FindOut(
             matches=len(res.games),
             offset=offset,
-            games=[m.game_row(g, v.triage.get(g.appid, ""), g.appid in v.notes) for g in page],
+            games=[m.game_row(g, v.triage.get(g.appid, ""), g.appid in v.notes, v.weights) for g in page],
             truncated=len(res.games) > offset + limit,
             exact=res.exact,
             relaxed=res.relaxed,
@@ -590,7 +593,7 @@ def register_read_tools(server: MCPServer) -> None:
             reviews, play_state, None, has_note, include_unknown,
         )  # fmt: skip
         v = await view()
-        pool = domain.picks(v.lib.games, f, v.triage, v.notes, exclude_next=exclude_next)
+        pool = domain.picks(v.lib.games, f, v.triage, v.notes, exclude_next=exclude_next, weights=v.weights)
         exact, relaxed = True, []
         if not pool and f.active() + (["query"] if f.query else []):
             exact = False
@@ -598,7 +601,9 @@ def register_read_tools(server: MCPServer) -> None:
             for name in [*(["query"] if f.query else []), *f.active()]:
                 current = current.without(name)
                 relaxed.append(name)
-                pool = domain.picks(v.lib.games, current, v.triage, v.notes, exclude_next=exclude_next)
+                pool = domain.picks(
+                    v.lib.games, current, v.triage, v.notes, exclude_next=exclude_next, weights=v.weights
+                )
                 if pool:
                     break
         out: list[m.Pick] = []
@@ -607,10 +612,10 @@ def register_read_tools(server: MCPServer) -> None:
             out.append(
                 m.Pick.model_validate(
                     {
-                        **m.row(g, lane, g.appid in v.notes),
+                        **m.row(g, lane, g.appid in v.notes, v.weights),
                         "rank": i,
-                        "score_breakdown": m.terms(g, lane),
-                        "score_explained": domain.explain(domain.score_breakdown(g, lane)),
+                        "score_breakdown": m.terms(g, lane, v.weights),
+                        "score_explained": domain.explain(domain.score_breakdown(g, lane, weights=v.weights)),
                         "note": v.notes.get(g.appid),
                     }
                 )
@@ -641,10 +646,10 @@ def register_read_tools(server: MCPServer) -> None:
         <example>backlog_get_next_queue()</example>
         """
         v = await view(order=True)
-        q = domain.next_queue(v.lib.games, v.triage, v.order)
+        q = domain.next_queue(v.lib.games, v.triage, v.order, weights=v.weights)
         entries = [
             m.QueueEntry.model_validate(
-                {**m.row(g, "next", g.appid in v.notes), "position": i, "note": v.notes.get(g.appid)}
+                {**m.row(g, "next", g.appid in v.notes, v.weights), "position": i, "note": v.notes.get(g.appid)}
             )
             for i, g in enumerate(q, 1)
         ]
@@ -656,9 +661,9 @@ def _detail(g: domain.Game, v: View) -> m.GameDetail:
     lane = v.triage.get(g.appid, "")
     pos = None
     if lane == "next":
-        ids = [x.appid for x in domain.next_queue(v.lib.games, v.triage, v.order)]
+        ids = [x.appid for x in domain.next_queue(v.lib.games, v.triage, v.order, weights=v.weights)]
         pos = ids.index(g.appid) + 1
-    return m.game_detail(g, lane, v.notes.get(g.appid), pos, domain.in_backlog(g, v.triage))
+    return m.game_detail(g, lane, v.notes.get(g.appid), pos, domain.in_backlog(g, v.triage), v.weights)
 
 
 # =========================================================================== write tools
@@ -876,7 +881,7 @@ def register_write_tools(server: MCPServer) -> None:
             )
 
         def plan(cur: View) -> tuple[list[int], list[int]]:
-            before = [g.appid for g in domain.next_queue(cur.lib.games, cur.triage, cur.order)]
+            before = [g.appid for g in domain.next_queue(cur.lib.games, cur.triage, cur.order, weights=cur.weights)]
             if game is not None:
                 after = domain.move(before, found[0].appid, position or 1)
             else:
@@ -1169,7 +1174,7 @@ def _game_now(s: deck.DeckState, v: View | None) -> m.RunningGame:
                 lane = v.triage.get(g.appid, "")
                 pos = None
                 if lane == "next":
-                    ids = [x.appid for x in domain.next_queue(v.lib.games, v.triage, v.order)]
+                    ids = [x.appid for x in domain.next_queue(v.lib.games, v.triage, v.order, weights=v.weights)]
                     pos = ids.index(g.appid) + 1 if g.appid in ids else None
                 lib = m.now_playing_library(g, lane, v.notes.get(g.appid), pos, domain.in_backlog(g, v.triage))
     return m.RunningGame(appid=appid, name=s.game, started=s.started, kind=kind, in_library=in_library, library=lib)

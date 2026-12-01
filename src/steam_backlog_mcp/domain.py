@@ -15,7 +15,8 @@ the MCP needs on top:
   tag_filter(), name_filter(), move()
 
 Everything else (normalize, score, sort_games, next_queue, overview, resolve, ...) is backlog_query's own,
-re-exported here.
+re-exported here. Scoring takes the couch-score weights the dashboard saved (``weights=``), so a ranking
+here matches the page's; tools read them with the rest of the view.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from .backlog_query import (
     DECK_BY_NAME,
     DECK_LABEL,
     DECK_ORDER,
+    DEFAULT_WEIGHTS,
     LEN_BUCKETS,
     LEN_PRESET,
     TAG_ALIASES,
@@ -41,9 +43,12 @@ from .backlog_query import (
     Proton,
     Resolved,
     Term,
+    Weights,
+    clean_weights,
     explain,
     in_backlog,
     is_closed,
+    is_default_weights,
     lane_of,
     len_bucket,
     length_hours,
@@ -64,6 +69,7 @@ __all__ = [
     "DECK_LABEL",
     "DECK_NAME",
     "DECK_ORDER",
+    "DEFAULT_WEIGHTS",
     "LANES",
     "LEN_BUCKETS",
     "LEN_PRESET",
@@ -91,10 +97,13 @@ __all__ = [
     "StatMetric",
     "Term",
     "Tier",
+    "Weights",
+    "clean_weights",
     "explain",
     "find",
     "in_backlog",
     "is_closed",
+    "is_default_weights",
     "lane_of",
     "len_bucket",
     "length_hours",
@@ -138,7 +147,7 @@ ReviewLevel = Literal[
 ]
 StatDimension = Literal[
     "genre", "publisher", "developer", "tags", "deck", "protondb", "controller", "length", "lane",
-    "metacritic", "reviews", "year", "decade",
+    "where_played", "metacritic", "reviews", "year", "decade",
 ]  # fmt: skip
 StatMetric = Literal["games", "hours", "never"]
 Sort = Literal["score", "short", "name", "recent", "most", "mc"]
@@ -311,17 +320,18 @@ def find(
     sort: Sort = "score",
     backlog_only: bool = False,
     relax: bool = True,
+    weights: Weights,
 ) -> FindResult:
     """Filter and sort. With nothing found and ``relax``, try a fuzzy name first, then drop
     filters weakest-first until something matches, and say what was relaxed (best practice 1.4)."""
     hits = _filter(games, f, triage, notes, backlog_only=backlog_only)
     if hits or not relax:
-        return FindResult(sort_games(hits, sort, triage))
+        return FindResult(sort_games(hits, sort, triage, weights=weights))
     if f.query.strip():
         pool = _filter(games, f.without("query"), triage, notes, backlog_only=backlog_only)
         close = backlog_query.suggest(f.query, [g.name for g in pool], limit=10)
         rank = {name: i for i, name in enumerate(close)}
-        fuzzy = [g for g in sort_games(pool, sort, triage) if g.name in rank]
+        fuzzy = [g for g in sort_games(pool, sort, triage, weights=weights) if g.name in rank]
         if fuzzy:
             # Closest name first: "did you mean" beats the requested sort here.
             fuzzy.sort(key=lambda g: rank[g.name])
@@ -333,7 +343,7 @@ def find(
         relaxed.append(name)
         hits = _filter(games, current, triage, notes, backlog_only=backlog_only)
         if hits:
-            return FindResult(sort_games(hits, sort, triage), exact=False, relaxed=relaxed)
+            return FindResult(sort_games(hits, sort, triage, weights=weights), exact=False, relaxed=relaxed)
     return FindResult([], exact=False, relaxed=relaxed)
 
 
@@ -344,12 +354,13 @@ def picks(
     notes: Mapping[int, str],
     *,
     exclude_next: bool = False,
+    weights: Weights,
 ) -> list[Game]:
     """renderPicks(): backlog games passing the filters, by score, ties in export order.
 
     Sorted by score alone, like the page: the Up next bonus usually, not always, puts those first.
     """
-    return backlog_query.picks(games, f.to_query(), triage, notes, exclude_next=exclude_next)
+    return backlog_query.picks(games, f.to_query(), triage, notes, exclude_next=exclude_next, weights=weights)
 
 
 def stats(

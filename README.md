@@ -275,13 +275,14 @@ ruff check . && ruff format --check . && mypy && pytest --cov
 ```
 
 - The contract tests run against a fake, against the fake imitating API 1, and against a real
-  `backlog_server.py`: `BACKLOG_REF=<ref>` clones steam-backlog-triage at that ref (default: steam-backlog-triage main after its CLAUDE.md and pin PR, `4d0b53c`, set in `tests/conftest.py`),
+  `backlog_server.py`: `BACKLOG_REF=<ref>` clones steam-backlog-triage at that ref (default: steam-backlog-triage main after its score weights PR, `8ee42b2`, set in `tests/conftest.py`),
   `BACKLOG_CHECKOUT=<dir>` uses a local checkout. See `docs/handoff-pr-a.md`.
 - `tests/fixtures/state_playing.json` and `state_idle.json` are copied from steam-deck-ha-bridge's
   `tests/fixtures` (its code produces them). `tests/fake_mqtt.py` is a small MQTT 3.1.1 broker for the
   now-playing and doctor tests.
-- `tests/fixtures/score_vectors.json` comes from `node scripts/gen_score_vectors.mjs path/to/backlog.html`.
-  CI regenerates it and fails if the page's `score()` changed.
+- `tests/fixtures/score_vectors.json` is a copy of steam-backlog-triage's `tests/score_vectors.json`, which
+  its `tests/gen_score_vectors.mjs` generates from the page. CI runs that generator at `BACKLOG_REF` and
+  fails if the page's `score()` changed.
 - `src/steam_backlog_mcp/backlog_query.py` is the dashboard's query layer, copied verbatim from
   steam-backlog-triage at the commit in `query.lock`. Don't edit it here: change it there, then
   `python scripts/sync_query.py --update`. `python scripts/sync_query.py --check` (CI runs it with

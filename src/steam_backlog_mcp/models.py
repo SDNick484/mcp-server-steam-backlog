@@ -294,7 +294,7 @@ def _lane(raw: str) -> domain.Lane | None:
     return None
 
 
-def row(g: domain.Game, lane: str, has_note: bool) -> dict[str, object]:
+def row(g: domain.Game, lane: str, has_note: bool, weights: domain.Weights) -> dict[str, object]:
     return {
         "appid": g.appid,
         "name": g.name,
@@ -306,25 +306,33 @@ def row(g: domain.Game, lane: str, has_note: bool) -> dict[str, object]:
         "protondb": g.proton.tier if g.proton else None,
         "lane": _lane(lane),
         "has_note": has_note,
-        "score": domain.score(g, lane),
+        "score": domain.score(g, lane, weights=weights),
     }
 
 
-def game_row(g: domain.Game, lane: str, has_note: bool) -> GameRow:
-    return GameRow.model_validate(row(g, lane, has_note))
+def game_row(g: domain.Game, lane: str, has_note: bool, weights: domain.Weights) -> GameRow:
+    return GameRow.model_validate(row(g, lane, has_note, weights))
 
 
-def terms(g: domain.Game, lane: str) -> list[ScoreTerm]:
-    return [ScoreTerm(term=t.term, label=t.label, points=t.points) for t in domain.score_breakdown(g, lane)]
+def terms(g: domain.Game, lane: str, weights: domain.Weights) -> list[ScoreTerm]:
+    breakdown = domain.score_breakdown(g, lane, weights=weights)
+    return [ScoreTerm(term=t.term, label=t.label, points=t.points) for t in breakdown]
 
 
-def game_detail(g: domain.Game, lane: str, note: str | None, next_position: int | None, in_backlog: bool) -> GameDetail:
+def game_detail(
+    g: domain.Game,
+    lane: str,
+    note: str | None,
+    next_position: int | None,
+    in_backlog: bool,
+    weights: domain.Weights,
+) -> GameDetail:
     # The page's controller filter: no value but store details fetched = "none"; neither = unknown.
     controller = g.controller if g.controller in ("full", "partial") else "none" if g.has_details else None
     last = datetime.fromtimestamp(g.last_played, UTC).date().isoformat() if g.last_played else None
     return GameDetail.model_validate(
         {
-            **row(g, lane, note is not None),
+            **row(g, lane, note is not None, weights),
             "deck_playtime_hours": _hours(g.deck_playtime),
             "last_played": last,
             "hltb": {"main": g.hltb.main, "extra": g.hltb.extra, "complete": g.hltb.complete} if g.hltb else None,
@@ -341,8 +349,8 @@ def game_detail(g: domain.Game, lane: str, note: str | None, next_position: int 
             "note": note,
             "next_position": next_position,
             "in_backlog": in_backlog,
-            "score_breakdown": terms(g, lane),
-            "score_explained": domain.explain(domain.score_breakdown(g, lane)),
+            "score_breakdown": terms(g, lane, weights),
+            "score_explained": domain.explain(domain.score_breakdown(g, lane, weights=weights)),
             "store_url": STORE_URL.format(appid=g.appid),
         }
     )
