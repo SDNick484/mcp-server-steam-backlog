@@ -187,7 +187,24 @@ The installer creates the `mcp-steam-backlog` user, a venv in `/opt/mcp-server-s
 Re-running it upgrades the code. To edit the settings: `vim /etc/mcp-server-steam-backlog/env`, then
 `rc-service mcp-server-steam-backlog restart`.
 
-systemd hosts: see `contrib/systemd/`. A non-root container: `deploy/docker/Dockerfile` (optional).
+systemd hosts: see `contrib/systemd/`.
+
+### In a container (optional)
+
+`deploy/docker/Dockerfile` builds a non-root image (user 10001). The server keeps no state on disk, so there is
+no volume:
+
+```sh
+docker build -f deploy/docker/Dockerfile -t mcp-server-steam-backlog .
+docker run -d --name steam-backlog -p 127.0.0.1:8486:8486 -e BACKLOG_URL=http://host.docker.internal:8484 \
+  -e MCP_HTTP_BIND=0.0.0.0 -e CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com -e CF_ACCESS_AUD=<aud tag> \
+  mcp-server-steam-backlog
+```
+
+Inside the container the server has to listen on `0.0.0.0`, which it refuses without the Access settings.
+The container needs HTTP to `BACKLOG_URL` (`backlog_server.py`, port 8484 by default) and, only when `MQTT_HOST`
+is set, TCP to the MQTT broker. CI builds the image and checks that it runs as non-root and that
+`serve --http` answers `/healthz` (`deploy/docker/smoke-test.sh`).
 
 ## Remote access: HTTP behind Cloudflare Access
 

@@ -32,7 +32,7 @@ Homepage = "https://github.com/SDNick484/mcp-server-steam-backlog"
 Issues = "https://github.com/SDNick484/mcp-server-steam-backlog/issues"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov>=5", "anyio>=4", "ruff>=0.6", "mypy>=1.11", "pip-audit>=2.7"]
+dev = ["pytest>=8", "pytest-cov>=5", "anyio>=4", "ruff>=0.6", "mypy>=1.11", "pip-audit>=2.10"]  # the audit job
 
 [project.scripts]
 mcp-server-steam-backlog = "steam_backlog_mcp.cli:main"
