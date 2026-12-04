@@ -1,0 +1,30 @@
+# What ha-deploy's release mode needs to deploy this repo on every green merge to main
+# (https://github.com/SDNick484/ha-deploy, docs/contract.md). Nothing here is host specific: the
+# health URL and the pins this file must stay inside are in the deploy host's own registry.
+# deploy/release/rehearse.sh (the CI `release` job) runs a real adopt, deploy, and rollback with it.
+schema = 1
+service_user = "mcp-steam-backlog"
+services = ["mcp-server-steam-backlog"]
+# python3 and py3-pip build and run the venv; su-exec is how the command on PATH drops to the
+# service user.
+apk_packages = ["python3", "py3-pip", "su-exec"]
+# The service user's home and working directory. The server keeps no state on disk (the library's
+# ETag cache and the Deck's now playing are in memory), so this is empty in practice and is
+# snapshotted whole.
+data_dirs = ["/var/lib/mcp-server-steam-backlog"]
+build = ["sh", "deploy/release/build.sh"]
+health_timeout_s = 60
+# Changes to these alone don't change what runs, so they don't need a deploy.
+ignore_paths = [
+    ".github",
+    "CLAUDE.md",
+    "contrib",
+    "deploy/docker",
+    "docs",
+    "README.md",
+    "scripts",
+    "tests",
+]
+
+[init_scripts]
+mcp-server-steam-backlog = "deploy/alpine/mcp-server-steam-backlog.initd"

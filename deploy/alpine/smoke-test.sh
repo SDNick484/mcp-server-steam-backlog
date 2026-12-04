@@ -85,7 +85,7 @@ curl -fsS http://127.0.0.1:8486/healthz | grep -q '"repo": "SDNick484/mcp-server
 
 STEP='service user'
 # shellcheck disable=SC2009
-pid=$(ps -o pid,args | grep '[m]cp-server-steam-backlog serve --http' | awk 'NR==1 {print $1}')
+pid=$(ps -o pid,args | grep '[s]team_backlog_mcp serve --http' | awk 'NR==1 {print $1}')
 [ -n "$pid" ] && [ "$(stat -c %U "/proc/$pid")" = mcp-steam-backlog ]
 
 STEP='mcp over http'

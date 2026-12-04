@@ -48,6 +48,12 @@ reasoning behind non-obvious changes instead of only making them.
   (`check`), `simulate`, `call`
 - `deploy/alpine/`: installer, OpenRC script, `run.sh`, env file, the command on PATH, CI smoke test.
   `contrib/systemd/` and `deploy/docker/` are secondary
+- `deploy/app.toml`, `deploy/release/`: continuous deployment through ha-deploy's release mode (its
+  `docs/contract.md` is the format). `build.sh` builds one release unprivileged into `$HADEPLOY_OUT`
+  (a `--copies` venv and `run.sh`); `rehearse.sh` (the CI `release` job) runs a real adopt, deploy, and
+  rollback. The init script and the command on `PATH` use `/opt/mcp-server-steam-backlog/current` when it
+  exists. A release is built in one place and run from another, so nothing may start the server through
+  `venv/bin/mcp-server-steam-backlog`: use `python -m steam_backlog_mcp` (`__main__.py`).
 - `docs/backlog-api-contract.md`: the interface with steam-backlog-triage (API 2). `docs/handoff-pr-a.md`:
   notes for implementing it there
 - `tests/`: `test_contract.py` (fake v2, fake v1 and a real `backlog_server.py` from `BACKLOG_REF` or

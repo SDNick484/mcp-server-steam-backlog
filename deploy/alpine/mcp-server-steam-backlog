@@ -3,7 +3,9 @@
 # settings. root drops to the user; the user itself (or anyone allowed to read the settings)
 # runs it directly.
 STATE=/var/lib/mcp-server-steam-backlog
-RUN=/opt/mcp-server-steam-backlog/run.sh
+# The running release under ha-deploy's release mode, else what install.sh put in place.
+RUN=/opt/mcp-server-steam-backlog/current/run.sh
+[ -x "$RUN" ] || RUN=/opt/mcp-server-steam-backlog/run.sh
 if [ "$(id -u)" = 0 ]; then
 	HOME=$STATE exec su-exec mcp-steam-backlog "$RUN" "$@"
 fi
