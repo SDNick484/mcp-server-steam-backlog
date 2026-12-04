@@ -10,7 +10,14 @@ description="MCP server for Steam Backlog Triage, over Streamable HTTP"
 supervisor="supervise-daemon"
 # run.sh loads the env file, then execs the CLI with these arguments. --http is an argument
 # here, not run.sh's default, so `mcp-server-steam-backlog` with no arguments still speaks stdio.
-command="/opt/mcp-server-steam-backlog/run.sh"
+# Under ha-deploy's release mode (deploy/app.toml) the code is the release that
+# /opt/mcp-server-steam-backlog/current points at; after a plain install.sh it is in
+# /opt/mcp-server-steam-backlog itself.
+if [ -x /opt/mcp-server-steam-backlog/current/run.sh ]; then
+	command="/opt/mcp-server-steam-backlog/current/run.sh"
+else
+	command="/opt/mcp-server-steam-backlog/run.sh"
+fi
 command_args="serve --http"
 command_user="mcp-steam-backlog:mcp-steam-backlog"
 directory="/var/lib/mcp-server-steam-backlog"

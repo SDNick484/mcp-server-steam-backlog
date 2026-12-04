@@ -18,4 +18,10 @@ if [ -r "$ENV_FILE" ]; then
 	set +a
 	eval "$caller"       # ...then put the caller's back on top
 fi
-exec /opt/mcp-server-steam-backlog/venv/bin/mcp-server-steam-backlog "$@"
+# The venv beside this script: /opt/mcp-server-steam-backlog/venv after install.sh, or the release's own
+# under ha-deploy's release mode, where this is /opt/mcp-server-steam-backlog/current/run.sh (a link
+# to the running release, hence readlink). `python -m`, not the venv's mcp-server-steam-backlog script:
+# that script names the interpreter by the path the venv was built at, and a release is built in
+# one place and run from another.
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/venv/bin/python" -m steam_backlog_mcp "$@"

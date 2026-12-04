@@ -187,6 +187,31 @@ The installer creates the `mcp-steam-backlog` user, a venv in `/opt/mcp-server-s
 Re-running it upgrades the code. To edit the settings: `vim /etc/mcp-server-steam-backlog/env`, then
 `rc-service mcp-server-steam-backlog restart`.
 
+#### Deployed on every merge (optional)
+
+`deploy/app.toml` is the manifest for [ha-deploy](https://github.com/SDNick484/ha-deploy)'s release
+mode, which deploys every merge to `main` whose checks passed and puts the previous release back if
+the new one does not come up reporting its commit on `/healthz`. It builds each commit as an
+unprivileged user with `deploy/release/build.sh` (a venv and `run.sh`, nothing else), installs it as
+`/opt/mcp-server-steam-backlog/releases/<sha>`, and points `/opt/mcp-server-steam-backlog/current` at it. The
+OpenRC script and the command on `PATH` use `current` when it exists and the plain install otherwise,
+so one host can move from `install.sh` to release mode without a reinstall: the settings in
+`/etc/mcp-server-steam-backlog/env` are never touched. On the deploy host, once:
+
+```sh
+# as root, after `sh deploy/alpine/install.sh` has been run at some point (user, settings, service)
+vim /etc/ha-deploy/projects.conf      # this server's line: mode=release repo=... user=mcp-steam-backlog health=...
+rc-service ha-deploy reload
+su -s /bin/sh deploy -c 'git -C /srv/mcp/mcp-server-steam-backlog pull --ff-only'
+su -s /bin/sh deploy -c 'ha-deploy adopt mcp-steam-backlog --sha "$(git -C /srv/mcp/mcp-server-steam-backlog rev-parse HEAD)"'
+install -m 0755 /srv/mcp/mcp-server-steam-backlog/deploy/alpine/mcp-server-steam-backlog /usr/local/bin/   # the command on PATH
+rc-update add mcp-server-steam-backlog default
+```
+
+The CI `release` job (`deploy/release/rehearse.sh`) runs that adoption with the real deployer in an
+`alpine:3.24` container, then a deploy of a second commit, and a deploy of a commit that cannot start,
+which must end with the previous release running again.
+
 systemd hosts: see `contrib/systemd/`.
 
 ### In a container (optional)
