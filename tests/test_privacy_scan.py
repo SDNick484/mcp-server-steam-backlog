@@ -15,6 +15,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 SCRIPT = Path(__file__).resolve().parent.parent / ".github" / "scripts" / "privacy_scan.py"
+# The throwaway repositories below see none of the developer's own git configuration. A global hook
+# (core.hooksPath) or a signing rule would otherwise decide whether their commits are made, and these tests
+# would pass or fail by machine.
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 
 REAL_ID = "7656119" + "8" * 10
 PUBLIC_IP = ".".join(["8", "8", "4", "4"])
@@ -33,7 +37,7 @@ class Repo:
         self.git("config", "user.email", "SDNick484@users.noreply.github.com")
 
     def git(self, *a: str) -> None:
-        subprocess.run(["git", "-C", str(self.root), *a], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.root), *a], check=True, capture_output=True, env=GIT_ENV)
 
     def add(self, rel: str, text: str) -> "Repo":
         p = self.root / rel
