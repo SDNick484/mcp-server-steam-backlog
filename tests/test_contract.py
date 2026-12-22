@@ -21,7 +21,7 @@ import httpx
 import pytest
 
 from steam_backlog_mcp import backlog_query
-from steam_backlog_mcp.client import BacklogClient, BacklogError, Conflict
+from steam_backlog_mcp.client import BacklogClient, BacklogError, Conflict, RunStatus
 from steam_backlog_mcp.config import Settings
 from steam_backlog_mcp.sim.fake_backlog import FakeBacklog
 
@@ -304,6 +304,80 @@ def test_external_export_counts_as_running(target: Target) -> None:
     assert (st["state"], st["origin"], st["id"], st["lines"]) == ("running", "external", None, [])
     r = target.post("/api/export", json={})
     assert r.status_code == 409 and r.json()["origin"] == "external"
+
+
+# --------------------------------------------------------------------------- §4.11 how the last run ended
+RUN_OK = {
+    "version": 1,
+    "last_attempt": "2026-11-03T12:00:00Z",
+    "last_ok": "2026-11-03T12:00:00Z",
+    "consecutive_failures": 0,
+    "error_class": None,
+}
+RUN_BAD_BODIES: list[Any] = [
+    [],  # not an object
+    {**RUN_OK, "version": 2},
+    {**RUN_OK, "last_attempt": 20261103},
+    {**RUN_OK, "last_ok": 5},
+    {**RUN_OK, "consecutive_failures": -1},
+    {**RUN_OK, "consecutive_failures": True},
+    {**RUN_OK, "consecutive_failures": "3"},
+    {**RUN_OK, "error_class": "disk"},
+    {k: v for k, v in RUN_OK.items() if k != "last_attempt"},
+]
+
+
+def _write_run_status(target: Target, body: Any) -> None:
+    """Make run_status.json hold body (None: no file), as the exporter would have left it."""
+    if target.fake is not None:
+        target.fake.set_run_status(body)
+    else:
+        assert target.real is not None
+        path = target.real.data / "run_status.json"
+        if body is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(json.dumps(body), encoding="utf-8")
+
+
+def test_run_status_route(target: Target) -> None:
+    r = target.get("/api/run-status")
+    if target.api < 2:
+        assert r.status_code == 404 and r.json() == {"error": "not found"}
+        return
+    assert r.status_code == 200 and r.json() is None  # no run recorded yet
+    assert r.headers.get("etag") is None
+    _write_run_status(target, RUN_OK)
+    assert target.get("/api/run-status").json() == RUN_OK
+    for cls in ("steam", "hltb", "details", "other"):
+        body = {**RUN_OK, "last_ok": None, "consecutive_failures": 3, "error_class": cls}
+        _write_run_status(target, body)
+        assert target.get("/api/run-status").json() == body
+    _write_run_status(target, {**RUN_OK, "extra": "dropped"})
+    assert target.get("/api/run-status").json() == RUN_OK
+    for bad in RUN_BAD_BODIES:
+        _write_run_status(target, bad)
+        r = target.get("/api/run-status")
+        assert r.status_code == 200 and r.json() is None, bad
+
+
+@pytest.mark.anyio
+async def test_client_reads_how_the_last_run_ended(target: Target) -> None:
+    c = BacklogClient(Settings(url=target.url))
+    try:
+        assert await c.run_status() is None  # no file, or an older server
+        f = await c.features()
+        assert f.run_status == (c.api >= 2)
+        if c.api < 2:
+            return
+        _write_run_status(target, {**RUN_OK, "last_ok": None, "consecutive_failures": 2, "error_class": "details"})
+        assert await c.run_status() == RunStatus("2026-11-03T12:00:00Z", None, 2, "details")
+        _write_run_status(target, RUN_OK)
+        assert await c.run_status() == RunStatus("2026-11-03T12:00:00Z", "2026-11-03T12:00:00Z", 0, None)
+        _write_run_status(target, {**RUN_OK, "version": 2})
+        assert await c.run_status() is None
+    finally:
+        await c.aclose()
 
 
 # --------------------------------------------------------------------------- §6.9 score weights

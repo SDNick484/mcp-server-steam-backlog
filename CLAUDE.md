@@ -18,7 +18,9 @@ reasoning behind non-obvious changes instead of only making them.
   state and availability, caches the latest per Deck (validated, capped), tracks freshness per connection
   and reconnects with capped backoff. `make_client()` is shared with doctor. Never publishes
 - `src/steam_backlog_mcp/client.py`: `BacklogClient` (httpx; ETag cache for the library; API 1 vs 2
-  detection from `X-Backlog-Api`; conditional PUTs), `BacklogError` (a `ToolError`), `Conflict` (412)
+  detection from `X-Backlog-Api`; conditional PUTs), `BacklogError` (a `ToolError`), `Conflict` (412).
+  `run_status()` reads `GET /api/run-status` (how the last export run ended) through `parse_run_status`, which
+  checks every field and maps an unknown `error_class` to `"other"`; absent or malformed data is `None`
 - `src/steam_backlog_mcp/backlog_query.py`: the dashboard's query layer, vendored verbatim from
   steam-backlog-triage at the commit in `query.lock`. **Never edited here**: change it there, then
   `python scripts/sync_query.py --update`. Excluded from ruff, mypy and coverage, because it's copied
@@ -32,7 +34,8 @@ reasoning behind non-obvious changes instead of only making them.
 - `.github/scripts/privacy_scan.py` and `tests/test_privacy_scan.py`: the public-repo scan, copied from
   steam-backlog-triage `0003503` plus its Dependabot sign-off fix (also excluded from ruff) and the test's own git environment, plus
   `.github/privacy-scan-allowed-commits`: commits whose author and committer it skips
-- `src/steam_backlog_mcp/models.py`: Pydantic output models (each tool's outputSchema) and builders
+- `src/steam_backlog_mcp/models.py`: Pydantic output models (each tool's outputSchema) and builders; `RUN_NOTES`
+  holds the fixed sentence per run `error_class`
 - `src/steam_backlog_mcp/server.py`: registrations only, in `TOOL_GROUPS` (read, write, export, resources,
   prompts). `AppState` is built in `lifespan()`: once per process over HTTP, once per session in tests.
   `lifespan()` also starts the Deck watcher and registers `backlog_now_playing` (`register_now_playing`),
@@ -59,7 +62,7 @@ reasoning behind non-obvious changes instead of only making them.
 - `tests/`: `test_contract.py` (fake v2, fake v1 and a real `backlog_server.py` from `BACKLOG_REF` or
   `BACKLOG_CHECKOUT`), `test_domain.py` (score parity with `fixtures/score_vectors.json`, filters, names),
   `test_tools.py` (in-process MCP `Client`), `test_privacy.py`, `test_cli.py`, `test_stdio.py`,
-  `test_http_tools.py`, plus the shared tests. Async tests use anyio's plugin
+  `test_http_tools.py`, `test_run_status.py` (the run-status parser and client), plus the shared tests. Async tests use anyio's plugin
 
 ## Rules for changes
 

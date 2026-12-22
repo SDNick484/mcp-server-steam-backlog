@@ -8,11 +8,14 @@ SteamID and persona never appear: the client drops them when it parses the expor
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import BaseModel, Field
 
 from . import domain
+
+if TYPE_CHECKING:
+    from .client import RunStatus
 
 STORE_URL = "https://store.steampowered.com/app/{appid}/"
 
@@ -90,7 +93,60 @@ class GameLookup(BaseModel):
     unresolved: Unresolved | None = Field(description="When found is false: why, and candidates to pick from")
 
 
-class ExportInfo(BaseModel):
+# One fixed sentence per way a run can end, written here: nothing from the backlog server's body is
+# quoted. The class is the stage that failed, so each sentence says which data may be stale.
+RUN_NOTES: dict[str | None, str] = {
+    None: "The last export run finished cleanly.",
+    "steam": (
+        "The last run could not finish reading from Steam (the library or Deck ratings), so those fields may be stale."
+    ),
+    "details": ("The last run could not finish the store details and reviews step, so those fields may be stale."),
+    "hltb": "The last run could not finish the HowLongToBeat step, so game lengths may be stale or missing.",
+    "other": (
+        "The last run did not finish cleanly (it was interrupted or failed in an unexpected place), "
+        "so any of the library's data may be stale."
+    ),
+}
+
+
+class LastRun(BaseModel):
+    """How the backlog server's last export run ended (run_status.json). All null when it doesn't say."""
+
+    last_attempt: str | None = Field(
+        default=None, description="When the last export run ended (UTC), or null if none is recorded"
+    )
+    last_ok: str | None = Field(
+        default=None, description="When an export run last finished cleanly (UTC), or null if none has"
+    )
+    consecutive_failures: int | None = Field(
+        default=None, description="Runs in a row that failed or were degraded; 0 after a clean run"
+    )
+    last_run_error_class: Literal["steam", "hltb", "details", "other"] | None = Field(
+        default=None,
+        description="The step the last run could not finish: steam, details, hltb or other. Null after a clean "
+        "run, and also when no run is recorded (then last_run_note is null too)",
+    )
+    last_run_note: str | None = Field(
+        default=None,
+        description="One sentence on how the last run ended and what may be stale; null when no run is recorded "
+        "or the backlog server is too old to say",
+    )
+
+
+def last_run(run: RunStatus | None) -> LastRun:
+    """The model for a checked run status; every field null when there is none."""
+    if run is None:
+        return LastRun()
+    return LastRun(
+        last_attempt=run.last_attempt,
+        last_ok=run.last_ok,
+        consecutive_failures=run.consecutive_failures,
+        last_run_error_class=run.error_class,
+        last_run_note=RUN_NOTES[run.error_class],
+    )
+
+
+class ExportInfo(LastRun):
     exported_at: str | None
     age_days: float | None
     schema_version: int | None
@@ -211,7 +267,10 @@ class ReorderOut(BaseModel):
     warnings: list[str]
 
 
-class ExportStatus(BaseModel):
+class ExportStatus(LastRun):
+    """The last_* fields describe the last run recorded by the exporter, not the server-started one above;
+    only backlog_get_export_status fills them (they are null inside backlog_start_export's status)."""
+
     available: bool = Field(description="false: this backlog server can't run exports from the API")
     state: Literal["idle", "running", "succeeded", "failed", "unavailable"]
     origin: Literal["server", "external"] | None

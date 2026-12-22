@@ -11,7 +11,10 @@ It speaks real HTTP on a free port and implements ``docs/backlog-api-contract.md
 Test hooks: ``requests`` (method, path, headers) for every request; ``edit_order()`` and
 ``set_lane()`` change state as the dashboard would between two MCP calls; ``conflicts_left``
 makes the next N conditional order PUTs answer 412; ``export_*`` attributes shape the
-simulated export; ``external_export`` pretends cron holds the export lock.
+simulated export; ``external_export`` pretends cron holds the export lock; ``set_run_status()``
+sets what run_status.json holds, which ``GET /api/run-status`` serves checked for shape, as the real
+server does (``null`` for anything else; ``has_run_status = False`` makes it a 404, as on an API 2
+server from before the route).
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from .. import backlog_query
 
@@ -61,6 +64,36 @@ def _weak_eq(a: str, b: str) -> bool:
     return a.removeprefix("W/") == b.removeprefix("W/")
 
 
+RUN_ERROR_CLASSES = ("steam", "hltb", "details", "other")  # backlog_server.py's ERROR_CLASSES
+
+
+def checked_run_status(d: Any) -> dict[str, Any] | None:
+    """run_status.json as backlog_server.py's read_run_status serves it: the five fields when they have the
+    contract's shape (§4.11), else None (served as null). Unknown extra keys are dropped."""
+
+    def is_int(v: Any) -> TypeGuard[int]:
+        return isinstance(v, int) and not isinstance(v, bool)
+
+    if not isinstance(d, dict) or d.get("version") != 1:  # as the server: true == 1 passes, and is served as 1
+        return None
+    n, cls = d.get("consecutive_failures"), d.get("error_class")
+    if (
+        not is_int(n)
+        or n < 0
+        or not isinstance(d.get("last_attempt"), str)
+        or not (d.get("last_ok") is None or isinstance(d["last_ok"], str))
+        or not (cls is None or cls in RUN_ERROR_CLASSES)
+    ):
+        return None
+    return {
+        "version": 1,
+        "last_attempt": d["last_attempt"],
+        "last_ok": d.get("last_ok"),
+        "consecutive_failures": n,
+        "error_class": cls,
+    }
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -79,6 +112,10 @@ class FakeBacklog:
         self.weights: dict[str, Any] = {}
         self.has_prefs = api >= 2
         self.prefs_body: Any = None  # test hook: served verbatim instead, as if prefs.json held anything
+        # GET /api/run-status (contract §4.11): null until a run is recorded, as with no run_status.json.
+        # API 1 servers predate it, and so do some API 2 ones: has_run_status = False makes it a 404.
+        self.has_run_status = api >= 2
+        self.run_status_body: Any = None  # test hook: what run_status.json holds (None: no file)
         self.requests: list[tuple[str, str, dict[str, str]]] = []
         self.lock = threading.Lock()
         self.conflicts_left = 0
@@ -134,6 +171,11 @@ class FakeBacklog:
     def edit_order(self, order: list[int]) -> None:
         with self.lock:
             self.order = list(order)
+
+    def set_run_status(self, body: Any) -> None:
+        """What run_status.json holds; None means there is no file, so the route answers null."""
+        with self.lock:
+            self.run_status_body = body
 
     def set_weights(self, weights: Mapping[str, Any]) -> None:
         with self.lock:
@@ -295,6 +337,9 @@ def _handler(app: FakeBacklog) -> type[BaseHTTPRequestHandler]:
                     if "*" in tags or any(_weak_eq(t, tag) for t in tags):
                         return self.send(304, tag=tag)
                 return self.send(200, body, tag=tag)
+            if path == "/api/run-status" and app.has_run_status:
+                with app.lock:
+                    return self.json(200, checked_run_status(app.run_status_body))
             if path == "/api/export/status" and app.api >= 2:
                 if not app.export_configured:
                     return self.json(501, {"error": "export not configured on this server"})

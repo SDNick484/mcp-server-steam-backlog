@@ -40,7 +40,7 @@ MCP client ──stdio, or HTTPS through Cloudflare Access──▶ mcp-server-s
 
 | Tool | What it does |
 |---|---|
-| `backlog_get_overview` | Start here: library size, never/tried/played, Deck ratings, the backlog by Deck rating × length, lane counts, Up next length, export age, data coverage |
+| `backlog_get_overview` | Start here: library size, never/tried/played, Deck ratings, the backlog by Deck rating × length, lane counts, Up next length, export age, how the last export run ended (a library can be fresh but built without a source), data coverage |
 | `backlog_find_games` | Search and filter with the dashboard's filters (genres, Steam tags spelled loosely, publishers and developers, Steam review levels, HLTB length, ProtonDB, Metacritic min and max, year, Deck rating, controller, play state, lane, notes); sort and page; relaxes filters instead of answering "not found" |
 | `backlog_get_game` | Everything about one game, with its score breakdown and store link |
 | `backlog_suggest_picks` | Couch picks with the same filters, each with a score breakdown to explain it |
@@ -50,7 +50,7 @@ MCP client ──stdio, or HTTPS through Cloudflare Access──▶ mcp-server-s
 | `backlog_set_note` | Write, replace or clear a game's note |
 | `backlog_reorder_next` | Move a game within Up next, or set the order |
 | `backlog_start_export` | Refresh the library (runs on the backlog server; minutes to an hour) |
-| `backlog_get_export_status` | How the refresh is going, with redacted log lines |
+| `backlog_get_export_status` | How the refresh is going, with redacted log lines, and how the last run ended, including scheduled ones (when it last ran, when one last finished cleanly, how many failed in a row, and which step it gave up on) |
 | `backlog_now_playing` | Only with `MQTT_HOST` set: what each Steam Deck is running, joined to the library by app id (lane, note, Up next position, playtime, HLTB main) |
 
 Resources: `backlog://scoring` (how the score works) and `backlog://game/{appid}`.
@@ -130,6 +130,7 @@ steam-deck-ha-bridge ──publish, retained──▶ MQTT broker ──subscrib
 | Previous values read atomically | read just before writing (flagged `atomic: false`) | ✓ |
 | Reorders safe against a concurrent dashboard edit | no (flagged `protected: false`) | ✓ |
 | Start an export, see its status | "not available" | ✓ |
+| How the last export run ended (`GET /api/run-status`) | empty (`null`) fields | ✓, on servers from triage's hardening work onward |
 
 `mcp-server-steam-backlog doctor` says which the server has.
 

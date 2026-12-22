@@ -57,6 +57,16 @@ def test_doctor_on_api_1(fake_v1: FakeBacklog, capsys: pytest.CaptureFixture[str
     assert "[warn] api" in out and "missing library_etag" in out and "git pull" in out
 
 
+def test_doctor_on_api_2_without_run_status(fake: FakeBacklog, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.has_run_status = False  # an API 2 server from before GET /api/run-status
+    code, out, _ = run(["check"], capsys)
+    assert code == 0  # a warning, not a failure
+    assert "[warn] api" in out and "API 2: missing run_status" in out and "GET /api/run-status" in out
+    assert "caching" not in out  # the hint names the one thing missing
+    _, out, _ = run(["doctor", "--json"], capsys)
+    assert json.loads(out)["features"]["run_status"] is False
+
+
 def test_doctor_unreachable(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BACKLOG_URL", "http://127.0.0.1:9")
     code, out, _ = run(["doctor"], capsys)
