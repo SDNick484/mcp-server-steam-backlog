@@ -4,6 +4,6 @@
 # present, is the tag on that commit: a label only, the commit is the pin. An
 # optional `exclude = ["remote"]` names shared modules this repo doesn't take.
 repo = "SDNick484/mcp-server-shared"
-commit = "6230ff7242a01f37eda55d23de13261598fdca11"
+commit = "cf452c3cb3bb44cf98218e706a2e00410bd6e56b"
 package = "steam_backlog_mcp"
 exclude = ["registry"]
