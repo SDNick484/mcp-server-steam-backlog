@@ -512,6 +512,50 @@ An `external` run shows "an export is already running" and keeps polling.
 **Page: the control is new; nothing else on the page depends on §4.** The MCP doesn't depend on
 the control.
 
+### 4.11 How the last run ended (`GET /api/run-status`)
+
+The exporter (`steam_backlog_export.py`'s `RunTracker`) writes `run_status.json` beside the library after
+every run, whether cron or the Refresh control started it, and `backlog_server.py` serves it. This is
+separate from §4.6: the status object is about a run the *server* started and is gone with the process;
+this is about the last run that *reached the exporter*, whoever started it, and survives restarts. A run
+skipped by `run-export.sh` (no keys, another export holding the lock) writes nothing.
+
+```
+GET /api/run-status  ->  200 {"version": 1, "last_attempt": "2026-11-03T12:00:00Z",
+                              "last_ok": "2026-11-03T12:00:00Z" | null,
+                              "consecutive_failures": 0, "error_class": null}
+                         200 null          (no run is recorded yet)
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | always `1` |
+| `last_attempt` | UTC timestamp of the last run's end |
+| `last_ok` | UTC timestamp of the last run that finished cleanly, kept across failures; `null` if none has |
+| `consecutive_failures` | failed runs in a row, `0` after a clean one |
+| `error_class` | `null` after a clean run, else the stage that failed: `steam` (the Steam API or Deck ratings), `details` (store details, tags or reviews), `hltb` (HowLongToBeat) or `other`. Never error text |
+
+A run that wrote a library but gave up on a step (HowLongToBeat or the store reviews kept failing) or was
+interrupted counts as failed, with that step's class: a fresh `exportedAt` doesn't mean a complete library.
+The route has no ETag, and the server answers `null` (not an error) for a missing or damaged file. Older
+servers answer `404`.
+
+What the MCP does with it (`BacklogClient.run_status()`):
+
+- `404`, `405` and `501` answer `None`, as do a `null` body, a body that isn't JSON and a body that isn't
+  that shape: `version` not `1`, `last_attempt` or `last_ok` (when not `null`) not an ISO 8601 timestamp
+  with an offset, or `consecutive_failures` not an integer from 0 to 1000000. Any other status is an error
+  for the client, which the overview and the export status tool log and turn into "no data".
+- `error_class` outside the four values above becomes `"other"`: a newer exporter may add a stage, and the
+  fixed sentence for `other` is still true. Nothing from the body reaches the model except the checked
+  timestamps, the count, and the class; the sentence per class is written in the MCP (`models.RUN_NOTES`).
+- The overview's `export` block and `backlog_get_export_status` carry `last_attempt`, `last_ok`,
+  `consecutive_failures`, `last_run_error_class` and `last_run_note`; all `null` when `None`. No new tool.
+- `doctor` lists `run_status` among the API features (present means the route answers `200`, even with
+  `null`).
+
+**Page: unaffected.** The page's banner reads the same route.
+
 ---
 
 ## 5. Exporter and wrapper changes
@@ -767,6 +811,7 @@ So PR B can ship before PR A, the MCP degrades as follows when `X-Backlog-Api` i
 | Reorder | plain read-modify-write without `If-Match`; the result says the change wasn't protected against concurrent edits |
 | Export tools | report "not available on this backlog server version" and suggest updating steam-backlog-triage |
 | Score weights | `GET /api/prefs` is a 404 there (and on API 2 servers from before §6.9): the default weights |
+| Last run | `GET /api/run-status` is a 404 there (and on API 2 servers from before §4.11): the last-run fields are `null` |
 | `doctor` | lists which API-2 features are missing |
 
 ---

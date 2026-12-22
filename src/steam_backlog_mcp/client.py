@@ -25,7 +25,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
@@ -104,7 +104,66 @@ class Features:
     conditional_puts: bool = False
     previous_values: bool = False
     export: bool = False
+    run_status: bool = False
     detail: dict[str, str] = field(default_factory=dict)
+
+
+# run_status.json's error_class, besides null: the stage that failed (steam-backlog-triage's ERROR_CLASSES).
+RunErrorClass = Literal["steam", "hltb", "details", "other"]
+RUN_ERROR_CLASSES: tuple[RunErrorClass, ...] = ("steam", "hltb", "details", "other")
+RUN_STATUS_MAX_FAILURES = 1_000_000  # far past any real streak; a bigger number is a damaged file
+_UTC_STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)")
+
+
+@dataclass(frozen=True)
+class RunStatus:
+    """How the last export run ended (GET /api/run-status), every field checked."""
+
+    last_attempt: str
+    last_ok: str | None
+    consecutive_failures: int
+    error_class: RunErrorClass | None
+
+
+def _stamp(value: Any) -> str | None:
+    """value if it's an ISO 8601 timestamp with an offset, as the exporter writes (…Z); else None."""
+    if not isinstance(value, str) or len(value) > 40 or not _UTC_STAMP.fullmatch(value):
+        return None
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
+
+
+def parse_run_status(raw: Any) -> RunStatus | None:
+    """The checked run status, or None for a null body or anything that isn't that shape.
+
+    Nothing is passed through: the timestamps must be timestamps, the count a plain non-negative int, and an
+    error_class outside the four known stages becomes "other" (a newer exporter may add one; the fixed sentence
+    for "other" is still true). A wrong version or a bad timestamp or count is "not that shape", as on the server.
+    """
+    if not isinstance(raw, dict):
+        return None
+    version = raw.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version != 1:
+        return None
+    attempt = _stamp(raw.get("last_attempt"))
+    if attempt is None:
+        return None
+    last_ok = raw.get("last_ok")
+    if last_ok is not None:
+        last_ok = _stamp(last_ok)
+        if last_ok is None:
+            return None
+    n = raw.get("consecutive_failures")
+    if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= RUN_STATUS_MAX_FAILURES:
+        return None
+    cls = raw.get("error_class")
+    error_class: RunErrorClass | None = None
+    if cls is not None:
+        error_class = next((c for c in RUN_ERROR_CLASSES if isinstance(cls, str) and cls == c), "other")
+    return RunStatus(attempt, last_ok, n, error_class)
 
 
 def export_age_days(exported_at: str | None, now: datetime | None = None) -> float | None:
@@ -331,6 +390,24 @@ class BacklogClient:
             raise BacklogError(UPSTREAM)
         return body
 
+    async def run_status(self) -> RunStatus | None:
+        """How the last export run ended, or None: no such route (404, an older server), no run recorded yet
+        (a null body), or a body that isn't the contract's shape (§4.11). Other failures raise."""
+        resp = await self._request("GET", "/api/run-status")
+        if resp.status_code in (404, 405, 501):
+            return None
+        if resp.status_code != 200:
+            raise self._fail(resp, "GET /api/run-status")
+        try:
+            raw = resp.json()
+        except (json.JSONDecodeError, ValueError):
+            log.warning("GET /api/run-status: the body isn't JSON")
+            return None
+        status = parse_run_status(raw)
+        if status is None and raw is not None:
+            log.warning("GET /api/run-status: the body isn't the run-status shape; ignoring it")
+        return status
+
     async def start_export(self) -> ExportStart | None:
         resp = await self._request("POST", "/api/export", json={})
         if resp.status_code in (404, 405, 501):
@@ -359,4 +436,6 @@ class BacklogClient:
         f.export = status.status_code == 200
         if status.status_code == 501:
             f.detail["export"] = "the server has no export command configured"
+        run = await self._request("GET", "/api/run-status")
+        f.run_status = run.status_code == 200  # a null body (no run recorded yet) still means the route exists
         return f

@@ -3,7 +3,7 @@
   config    - BACKLOG_URL parses; dry run on or off
   reach     - backlog_server.py answers /healthz
   api       - its API version (X-Backlog-Api; absent = 1) and which contract features it has:
-              library ETags, conditional PUTs and previous values, the export routes
+              library ETags, conditional PUTs and previous values, the export routes, run-status
   library   - an export exists, its schema and age, how many games
   access    - when CF_ACCESS_* is set: both halves, and MCP_PUBLIC_HOSTS
   port      - the HTTP port is free to bind (or already this server)
@@ -284,6 +284,7 @@ async def run_doctor(settings: Settings, env: dict[str, str] | None = None, *, p
             "conditional_puts": f.conditional_puts,
             "previous_values": f.previous_values,
             "export": f.export,
+            "run_status": f.run_status,
         }
         missing = [k for k, v in report.features.items() if not v]
         if f.api >= 2 and not missing:
@@ -293,8 +294,13 @@ async def run_doctor(settings: Settings, env: dict[str, str] | None = None, *, p
                 Check(
                     "api", True, f"API {f.api}: missing {', '.join(missing)}",
                     hint=f.detail.get("export")
-                    or "Update steam-backlog-triage (git pull && sh install/alpine.sh) for caching, safe reorders "
-                    "and exports. Everything else works.",
+                    or "Update steam-backlog-triage (git pull && sh install/alpine.sh) for "
+                    + (
+                        "caching, safe reorders and exports"
+                        if missing != ["run_status"]
+                        else "GET /api/run-status, which says how the last export run ended"
+                    )
+                    + ". Everything else works.",
                     warn=True,
                 )
             )  # fmt: skip

@@ -40,7 +40,7 @@ from pydantic import Field
 
 from . import deck, domain
 from . import models as m
-from .client import BacklogClient, BacklogError, Conflict, Library, export_age_days
+from .client import BacklogClient, BacklogError, Conflict, Library, RunStatus, export_age_days
 from .config import Settings, load_settings
 from .logsafe import redact
 from .ratelimit import TokenBucket, refusal
@@ -322,6 +322,16 @@ Unknown = Annotated[
 ]
 
 
+async def _last_run(client: BacklogClient) -> RunStatus | None:
+    """How the backlog server's last export run ended, or None. This rides along on tools that are about
+    something else (the overview), so a failure to read it is logged and never fails them."""
+    try:
+        return await client.run_status()
+    except BacklogError as exc:
+        log.warning("could not read the last run's status: %s", exc)
+        return None
+
+
 # =========================================================================== read tools
 def register_read_tools(server: MCPServer) -> None:
     @server.tool(title="Backlog overview", annotations=READ_ONLY)
@@ -338,6 +348,9 @@ def register_read_tools(server: MCPServer) -> None:
           coverage means many unknowns, not bad games.
         - export.age_days: the library is as of the last export; offer backlog_start_export if it's stale
           and the user asks about recent purchases.
+        - export.last_run_note says how the last export run ended. A fresh library can still have been built
+          without one of its sources (details, hltb); when last_run_error_class isn't null, say so before
+          leaning on that data. Null when no run is recorded or the backlog server is too old to say.
         - dry_run true: writes are simulated.
         </important_notes>
         <example>backlog_get_overview()</example>
@@ -351,6 +364,7 @@ def register_read_tools(server: MCPServer) -> None:
                 "The backlog server is an older version (API 1): exports can't be started from here and "
                 "concurrent edits aren't detected. Updating steam-backlog-triage fixes both."
             )
+        run = await _last_run(st.client)
         return m.Overview(
             games=o.total,
             play_states=o.play_states,
@@ -361,7 +375,10 @@ def register_read_tools(server: MCPServer) -> None:
             next_queue=o.lanes["next"],
             coverage=o.coverage,
             export=m.ExportInfo(
-                exported_at=v.lib.exported_at, age_days=export_age_days(v.lib.exported_at), schema_version=v.lib.schema
+                exported_at=v.lib.exported_at,
+                age_days=export_age_days(v.lib.exported_at),
+                schema_version=v.lib.schema,
+                **m.last_run(run).model_dump(),
             ),
             api_version=st.client.api or 1,
             dry_run=st.settings.dry_run,
@@ -935,12 +952,12 @@ UNAVAILABLE = (
 )
 
 
-def _status(raw: dict[str, Any] | None) -> m.ExportStatus:
+def _status(raw: dict[str, Any] | None, run: RunStatus | None = None) -> m.ExportStatus:
     if raw is None:
         return m.ExportStatus(
             available=False, state="unavailable", origin=None, phase=None, progress=None, started_at=None,
             finished_at=None, elapsed_seconds=None, exit_code=None, reason=None, lines=[], library_changed=None,
-            exported_at=None, detail=UNAVAILABLE,
+            exported_at=None, detail=UNAVAILABLE, **m.last_run(run).model_dump(),
         )  # fmt: skip
     s = raw.get("state")
     state_: Literal["idle", "running", "succeeded", "failed"] = "idle"
@@ -983,7 +1000,7 @@ def _status(raw: dict[str, Any] | None) -> m.ExportStatus:
         started_at=opt_str("startedAt"), finished_at=opt_str("finishedAt"), elapsed_seconds=opt_int("elapsedSeconds"),
         exit_code=opt_int("exitCode"), reason=reason, lines=lines,
         library_changed=changed if isinstance(changed, bool) else None, exported_at=opt_str("exportedAt"),
-        detail=detail,
+        detail=detail, **m.last_run(run).model_dump(),
     )  # fmt: skip
 
 
@@ -1045,6 +1062,10 @@ def register_export_tools(server: MCPServer) -> None:
         <important_notes>
         - available=false: this backlog server is too old to run exports from here.
         - After a successful export, the other tools see the new library automatically.
+        - last_attempt, last_ok, consecutive_failures, last_run_error_class and last_run_note say how the last
+          run ended, including scheduled ones this server didn't start. A run that wrote a library but gave up
+          on a step (details, hltb) still counts as failed, so read last_run_note before trusting that field's
+          data. All null when no run is recorded or the backlog server is too old to say.
         </important_notes>
         <example>backlog_get_export_status()</example>
         """
@@ -1052,7 +1073,7 @@ def register_export_tools(server: MCPServer) -> None:
         raw = await c.export_status()
         if raw and raw.get("state") == "succeeded" and raw.get("libraryChanged"):
             c.forget_library()
-        return _status(raw)
+        return _status(raw, await _last_run(c))
 
 
 # =========================================================================== resources and prompts
