@@ -711,6 +711,10 @@ The MCP's `tags` argument takes at most 10 strings of up to 80 characters each.
 (which follow `controller`) and before `genres`. Tags are crowd-voted, finer-grained and noisier than store genres, so they are the weaker
 constraint. The order matches steam-backlog-triage's `backlog_query.py`.
 
+**Time left** (MCP argument `time_left_max`, relaxation name `time_left`) is dropped after `has_note` and
+before `length`, as in `backlog_query.py`. It needs nothing new from the API: it is the length on the
+chosen measure minus `playtime`, computed by the vendored `backlog_query.time_left`.
+
 ### 6.8 Publishers, developers and reviews (not part of the score)
 
 Not in `SCORING.md`: none of these change the score. Additive: the export's `schema` stays 2 and

@@ -125,9 +125,18 @@ async def test_find_games_by_time_left(fake: FakeBacklog) -> None:
 async def test_time_left_in_picks_stats_and_detail(fake: FakeBacklog) -> None:
     r = await call("backlog_suggest_picks", {"time_left_max": 2, "count": 20})
     assert r["exact"] and r["picks"] and all(0 < p["time_left_hours"] <= 2 for p in r["picks"])
+    # Picks relax like any other filter: nothing has 0 h left.
+    r = await call("backlog_suggest_picks", {"time_left_max": 0})
+    assert (r["exact"], r["relaxed"]) == (False, ["time_left"]) and r["picks"]
+    # A pick's row counts against the search's measure: never launched, so the whole completionist time.
+    hike = (await call("backlog_get_game", {"game": "A Short Hike"}))["game"]
+    assert hike["playtime_hours"] == 0 and hike["hltb"]["complete"] > hike["hltb"]["main"]
+    r = await call("backlog_suggest_picks", {"query": "a short hike", "length_measure": "complete"})
+    assert r["picks"][0]["time_left_hours"] == hike["hltb"]["complete"]
     every = await call("backlog_get_stats", {"dimension": "deck"})
-    some = await call("backlog_get_stats", {"dimension": "deck", "time_left_max": 2})
-    assert 0 < some["total"] < every["total"]
+    some = await call("backlog_get_stats", {"dimension": "deck", "time_left_max": 5})
+    fewer = await call("backlog_get_stats", {"dimension": "deck", "time_left_max": 5, "length_measure": "complete"})
+    assert 0 < fewer["total"] < some["total"] < every["total"]
     g = (await call("backlog_get_game", {"game": "Celeste"}))["game"]
     assert (g["time_left_hours"], g["past_usual_length"]) == (2.8, False)
 

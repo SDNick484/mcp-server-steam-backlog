@@ -9,7 +9,7 @@ the MCP needs on top:
   LANES, DECK_NAME, TIERS  typed copies of backlog_query's constants (a test pins them equal)
   Filters                  the tools' filter shape: a ``length`` preset and one ``include_unknown``;
                            to_query() turns it into a backlog_query.Filters
-  time_left_hours()        backlog_query's time_left() in the shape a tool row reports: hours, or "past"
+  time_left_hours()        backlog_query's time_left() as a tool row reports it: (hours or None, past its length)
   passes(), picks()        backlog_query's, over the converted filters
   find()                   the list, with the MCP's relaxation names ("metacritic_min") and fuzzy-name
                            step (duplicate names keep the requested sort)

@@ -457,6 +457,7 @@ def register_read_tools(server: MCPServer) -> None:
           never launched has its whole length left. It is an estimate. Each game reports time_left_hours;
           a game played past its usual length has past_usual_length=true instead and never matches, and
           neither does a game of unknown length or one in skip or done. sort="left" puts the least left first.
+          Time left counts against length_measure; length_hours is always the main story (else main + extras).
         - When nothing matches, it returns the closest games instead (exact=false) and says which filters it
           dropped (relaxed) or that it matched the name loosely (fuzzy_query). Tell the user that.
         - To recommend what to play, use backlog_suggest_picks instead: it ranks and explains.
@@ -622,7 +623,7 @@ def register_read_tools(server: MCPServer) -> None:
         <important_notes>
         - Only backlog games (unplayed and not in skip or done). It takes the same filters as backlog_find_games,
           including publishers, developers, Steam review levels and time_left_max (hours left to finish).
-          For games already started, use backlog_find_games with sort="left".
+          For games already started, use backlog_find_games with play_state=["tried", "played"], sort="left".
         - tags are Steam user tags, spelled loosely ("soulslike" finds Souls-like); a game passes with any of them.
           A game with no tag data has unknown tags, not "no tags": include_unknown keeps it.
         - Ranked by score alone, exactly like the dashboard's Couch picks. Up next games get +100, which usually

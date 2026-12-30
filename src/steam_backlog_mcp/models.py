@@ -36,9 +36,12 @@ class GameRow(BaseModel):
     playtime_hours: float
     length_hours: float | None = Field(description="HowLongToBeat main story (else main + extras); null = unknown")
     time_left_hours: float | None = Field(
-        description="Estimate: length minus playtime; null = unknown length, past it, or in skip or done"
+        description=(
+            "Estimate: length on the search's length_measure (else main story) minus playtime; "
+            "null = unknown length, past it, or in skip or done"
+        )
     )
-    past_usual_length: bool = Field(description="Played at least the usual length and not marked done")
+    past_usual_length: bool = Field(description="Played at least the usual length and not in skip or done")
     metacritic: int | None
     protondb: str | None = Field(description="ProtonDB tier; null = unknown")
     lane: domain.Lane | None = Field(description="Triage lane; null = untriaged")

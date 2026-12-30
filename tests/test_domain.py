@@ -205,7 +205,8 @@ def test_left_sort_puts_the_least_time_left_first() -> None:
 def test_time_left_max_filters_and_relaxes_before_length() -> None:
     f = domain.Filters(time_left_max=3, play_state=("played",))
     assert names(find(f)) == {"Celeste"}
-    assert names(find(replace(f, time_left_max=2.5))) != {"Celeste"}  # 2.8 h left
+    tight = find(replace(f, time_left_max=2.5))  # Celeste has 2.8 h left
+    assert (tight.exact, tight.relaxed) == (False, ["time_left"])
     # Past the usual length and unknown length never match, whatever the limit.
     assert "Hades" not in names(find(domain.Filters(time_left_max=1000)))
     assert "Destiny 2" not in names(find(domain.Filters(time_left_max=1000, include_unknown=True)))
