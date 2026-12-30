@@ -187,6 +187,36 @@ def test_backlog_only_and_sorts() -> None:
     assert find(domain.Filters(), sort="mc").games[0].name == "Baldur's Gate 3"
 
 
+def test_left_sort_puts_the_least_time_left_first() -> None:
+    played = domain.Filters(play_state=("played",))
+    # Celeste has 310 of 480 minutes; the other four are at or past their main story and tie, so by name.
+    assert [g.name for g in find(played, sort="left").games] == [
+        "Celeste", "Hades", "Portal 2", "Stardew Valley", "Vampire Survivors",
+    ]  # fmt: skip
+    # The sort measures against the filter's length_measure, like the page's "Length from".
+    assert [g.name for g in find(replace(played, length_measure="complete"), sort="left").games] == [
+        "Portal 2", "Celeste", "Vampire Survivors", "Hades", "Stardew Valley",
+    ]  # fmt: skip
+    # A game never launched has its whole length left.
+    assert find(domain.Filters(), sort="left").games[0].name == "A Short Hike"
+    assert "left" in get_args(domain.Sort) and "left" in backlog_query.SORTS
+
+
+def test_time_left_max_filters_and_relaxes_before_length() -> None:
+    f = domain.Filters(time_left_max=3, play_state=("played",))
+    assert names(find(f)) == {"Celeste"}
+    assert names(find(replace(f, time_left_max=2.5))) != {"Celeste"}  # 2.8 h left
+    # Past the usual length and unknown length never match, whatever the limit.
+    assert "Hades" not in names(find(domain.Filters(time_left_max=1000)))
+    assert "Destiny 2" not in names(find(domain.Filters(time_left_max=1000, include_unknown=True)))
+    # A finished game has no time left; with nothing else matching, time_left is the first filter dropped.
+    r = find(replace(f, hours_max=100), {504230: "done"})
+    assert (r.exact, r.relaxed) == (False, ["time_left"]) and len(r.games) == 5
+    assert f.active() == ["time_left", "play_state"] and "time_left" not in f.without("time_left").active()
+    assert f.to_query().left_max == 3 and domain.Filters().to_query().left_max is None
+    assert replace(f, length_measure="complete").to_query().length_measure == "complete"
+
+
 def test_nothing_found_relaxes_weakest_first() -> None:
     r = find(domain.Filters(deck=(1,), metacritic_min=95))
     assert (r.exact, r.relaxed) == (False, ["metacritic_min"])

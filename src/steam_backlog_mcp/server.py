@@ -181,6 +181,7 @@ def _filters(
     length_measure: domain.Measure,
     hours_min: float | None,
     hours_max: float | None,
+    time_left_max: float | None,
     protondb: list[domain.Tier] | None,
     protondb_min: domain.Tier | None,
     metacritic_min: int | None,
@@ -208,6 +209,7 @@ def _filters(
         length_measure=length_measure,
         hours_min=hours_min,
         hours_max=hours_max,
+        time_left_max=time_left_max,
         protondb=tuple(protondb or ()),
         protondb_min=protondb_min,
         metacritic_min=metacritic_min,
@@ -298,6 +300,15 @@ Measure = Annotated[
     domain.Measure, Field(description="Which HowLongToBeat time the length uses: main, extra (main+extras), complete")
 ]
 Hours = Annotated[float | None, Field(default=None, ge=0, le=1000)]
+TimeLeft = Annotated[
+    float | None,
+    Field(
+        default=None,
+        ge=0,
+        le=1000,
+        description="At most this many hours left to finish: length (length_measure) minus playtime, an estimate",
+    ),
+]
 Tiers = Annotated[list[domain.Tier] | None, Field(default=None, description="ProtonDB tiers to include")]
 TierMin = Annotated[
     domain.Tier | None,
@@ -395,6 +406,7 @@ def register_read_tools(server: MCPServer) -> None:
         length_measure: Measure = "main",
         hours_min: Hours = None,
         hours_max: Hours = None,
+        time_left_max: TimeLeft = None,
         protondb: Tiers = None,
         protondb_min: TierMin = None,
         metacritic_min: McMin = None,
@@ -414,7 +426,12 @@ def register_read_tools(server: MCPServer) -> None:
         backlog_only: Annotated[bool, Field(description="Only unplayed games not in skip or done")] = False,
         sort: Annotated[
             domain.Sort,
-            Field(description="score (couch score), short (shortest first), name, recent, most (playtime), mc"),
+            Field(
+                description=(
+                    "score (couch score), short (shortest first), name, recent, most (playtime), mc, "
+                    "left (least time left first)"
+                )
+            ),
         ] = "score",
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
         offset: Annotated[int, Field(ge=0, le=100000)] = 0,
@@ -436,6 +453,10 @@ def register_read_tools(server: MCPServer) -> None:
           reviews are Steam's review levels (few = too few reviews for a level); a game with no data for one of
           them is unknown.
         - length uses the dashboard's presets on one HLTB measure; hours_min/hours_max set an exact range.
+        - time_left_max keeps games that can be finished in that many hours: length minus playtime, so a game
+          never launched has its whole length left. It is an estimate. Each game reports time_left_hours;
+          a game played past its usual length has past_usual_length=true instead and never matches, and
+          neither does a game of unknown length or one in skip or done. sort="left" puts the least left first.
         - When nothing matches, it returns the closest games instead (exact=false) and says which filters it
           dropped (relaxed) or that it matched the name loosely (fuzzy_query). Tell the user that.
         - To recommend what to play, use backlog_suggest_picks instead: it ranks and explains.
@@ -443,7 +464,8 @@ def register_read_tools(server: MCPServer) -> None:
         <example>backlog_find_games(tags=["soulslike"], deck=["verified"], play_state=["never"], sort="short")</example>
         """
         f = _filters(
-            query, genres, genre_match, length, length_measure, hours_min, hours_max, protondb, protondb_min,
+            query, genres, genre_match, length, length_measure, hours_min, hours_max, time_left_max, protondb,
+            protondb_min,
             metacritic_min, metacritic_max, year_from, year_to, deck, controller, tags, publishers, developers,
             reviews, play_state, lane, has_note, include_unknown,
         )  # fmt: skip
@@ -453,7 +475,9 @@ def register_read_tools(server: MCPServer) -> None:
         return m.FindOut(
             matches=len(res.games),
             offset=offset,
-            games=[m.game_row(g, v.triage.get(g.appid, ""), g.appid in v.notes, v.weights) for g in page],
+            games=[
+                m.game_row(g, v.triage.get(g.appid, ""), g.appid in v.notes, v.weights, f.length_measure) for g in page
+            ],
             truncated=len(res.games) > offset + limit,
             exact=res.exact,
             relaxed=res.relaxed,
@@ -480,6 +504,7 @@ def register_read_tools(server: MCPServer) -> None:
         length_measure: Measure = "main",
         hours_min: Hours = None,
         hours_max: Hours = None,
+        time_left_max: TimeLeft = None,
         protondb: Tiers = None,
         protondb_min: TierMin = None,
         metacritic_min: McMin = None,
@@ -516,7 +541,8 @@ def register_read_tools(server: MCPServer) -> None:
         <example>backlog_get_stats(dimension="publisher", backlog_only=true)</example>
         """
         f = _filters(
-            query, genres, genre_match, length, length_measure, hours_min, hours_max, protondb, protondb_min,
+            query, genres, genre_match, length, length_measure, hours_min, hours_max, time_left_max, protondb,
+            protondb_min,
             metacritic_min, metacritic_max, year_from, year_to, deck, controller, tags, publishers, developers,
             reviews, play_state, lane, has_note, include_unknown,
         )  # fmt: skip
@@ -570,6 +596,7 @@ def register_read_tools(server: MCPServer) -> None:
         length_measure: Measure = "main",
         hours_min: Hours = None,
         hours_max: Hours = None,
+        time_left_max: TimeLeft = None,
         protondb: Tiers = None,
         protondb_min: TierMin = None,
         metacritic_min: McMin = None,
@@ -594,7 +621,8 @@ def register_read_tools(server: MCPServer) -> None:
         </use_case>
         <important_notes>
         - Only backlog games (unplayed and not in skip or done). It takes the same filters as backlog_find_games,
-          including publishers, developers and Steam review levels.
+          including publishers, developers, Steam review levels and time_left_max (hours left to finish).
+          For games already started, use backlog_find_games with sort="left".
         - tags are Steam user tags, spelled loosely ("soulslike" finds Souls-like); a game passes with any of them.
           A game with no tag data has unknown tags, not "no tags": include_unknown keeps it.
         - Ranked by score alone, exactly like the dashboard's Couch picks. Up next games get +100, which usually
@@ -605,7 +633,8 @@ def register_read_tools(server: MCPServer) -> None:
         <example>backlog_suggest_picks(count=3, deck=["verified"], hours_max=10)</example>
         """
         f = _filters(
-            query, genres, genre_match, length, length_measure, hours_min, hours_max, protondb, protondb_min,
+            query, genres, genre_match, length, length_measure, hours_min, hours_max, time_left_max, protondb,
+            protondb_min,
             metacritic_min, metacritic_max, year_from, year_to, deck, controller, tags, publishers, developers,
             reviews, play_state, None, has_note, include_unknown,
         )  # fmt: skip
@@ -629,7 +658,7 @@ def register_read_tools(server: MCPServer) -> None:
             out.append(
                 m.Pick.model_validate(
                     {
-                        **m.row(g, lane, g.appid in v.notes, v.weights),
+                        **m.row(g, lane, g.appid in v.notes, v.weights, f.length_measure),
                         "rank": i,
                         "score_breakdown": m.terms(g, lane, v.weights),
                         "score_explained": domain.explain(domain.score_breakdown(g, lane, weights=v.weights)),

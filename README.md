@@ -41,7 +41,7 @@ MCP client ──stdio, or HTTPS through Cloudflare Access──▶ mcp-server-s
 | Tool | What it does |
 |---|---|
 | `backlog_get_overview` | Start here: library size, never/tried/played, Deck ratings, the backlog by Deck rating × length, lane counts, Up next length, export age, how the last export run ended (a library can be fresh but built without a source), data coverage |
-| `backlog_find_games` | Search and filter with the dashboard's filters (genres, Steam tags spelled loosely, publishers and developers, Steam review levels, HLTB length, ProtonDB, Metacritic min and max, year, Deck rating, controller, play state, lane, notes); sort and page; relaxes filters instead of answering "not found" |
+| `backlog_find_games` | Search and filter with the dashboard's filters (genres, Steam tags spelled loosely, publishers and developers, Steam review levels, HLTB length, time left to finish, ProtonDB, Metacritic min and max, year, Deck rating, controller, play state, lane, notes); sort (including least time left first) and page; each game reports its estimated hours left; relaxes filters instead of answering "not found" |
 | `backlog_get_game` | Everything about one game, with its score breakdown and store link |
 | `backlog_suggest_picks` | Couch picks with the same filters, each with a score breakdown to explain it |
 | `backlog_get_stats` | Breakdowns of the library by dimension (genre, publisher, developer, review level, Deck rating, year and more) and metric, the same ones the dashboard's Ask uses |
@@ -318,7 +318,7 @@ ruff check . && ruff format --check . && mypy && pytest --cov
 ```
 
 - The contract tests run against a fake, against the fake imitating API 1, and against a real
-  `backlog_server.py`: `BACKLOG_REF=<ref>` clones steam-backlog-triage at that ref (default: steam-backlog-triage main after its score weights PR, `8ee42b2`, set in `tests/conftest.py`),
+  `backlog_server.py`: `BACKLOG_REF=<ref>` clones steam-backlog-triage at that ref (default: steam-backlog-triage main after its time left and pace PRs, `5fc07d4`, set in `tests/conftest.py`),
   `BACKLOG_CHECKOUT=<dir>` uses a local checkout. See `docs/handoff-pr-a.md`.
 - `tests/fixtures/state_playing.json` and `state_idle.json` are copied from steam-deck-ha-bridge's
   `tests/fixtures` (its code produces them). `tests/fake_mqtt.py` is a small MQTT 3.1.1 broker for the
