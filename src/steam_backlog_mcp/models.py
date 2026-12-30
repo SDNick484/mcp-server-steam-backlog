@@ -35,6 +35,13 @@ class GameRow(BaseModel):
     play_state: domain.PlayState
     playtime_hours: float
     length_hours: float | None = Field(description="HowLongToBeat main story (else main + extras); null = unknown")
+    time_left_hours: float | None = Field(
+        description=(
+            "Estimate: length on the search's length_measure (else main story) minus playtime; "
+            "null = unknown length, past it, or in skip or done"
+        )
+    )
+    past_usual_length: bool = Field(description="Played at least the usual length and not in skip or done")
     metacritic: int | None
     protondb: str | None = Field(description="ProtonDB tier; null = unknown")
     lane: domain.Lane | None = Field(description="Triage lane; null = untriaged")
@@ -353,7 +360,11 @@ def _lane(raw: str) -> domain.Lane | None:
     return None
 
 
-def row(g: domain.Game, lane: str, has_note: bool, weights: domain.Weights) -> dict[str, object]:
+def row(
+    g: domain.Game, lane: str, has_note: bool, weights: domain.Weights, measure: domain.Measure = "main"
+) -> dict[str, object]:
+    """``measure`` is the length time left counts against: a search's length_measure, else the main story."""
+    left, past = domain.time_left_hours(g, lane, measure)
     return {
         "appid": g.appid,
         "name": g.name,
@@ -361,6 +372,8 @@ def row(g: domain.Game, lane: str, has_note: bool, weights: domain.Weights) -> d
         "play_state": domain.play_state(g),
         "playtime_hours": _hours(g.playtime),
         "length_hours": domain.length_hours(g),
+        "time_left_hours": left,
+        "past_usual_length": past,
         "metacritic": _int(g.metacritic) if g.metacritic else None,
         "protondb": g.proton.tier if g.proton else None,
         "lane": _lane(lane),
@@ -369,8 +382,10 @@ def row(g: domain.Game, lane: str, has_note: bool, weights: domain.Weights) -> d
     }
 
 
-def game_row(g: domain.Game, lane: str, has_note: bool, weights: domain.Weights) -> GameRow:
-    return GameRow.model_validate(row(g, lane, has_note, weights))
+def game_row(
+    g: domain.Game, lane: str, has_note: bool, weights: domain.Weights, measure: domain.Measure = "main"
+) -> GameRow:
+    return GameRow.model_validate(row(g, lane, has_note, weights, measure))
 
 
 def terms(g: domain.Game, lane: str, weights: domain.Weights) -> list[ScoreTerm]:

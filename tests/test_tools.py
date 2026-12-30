@@ -101,6 +101,51 @@ async def test_find_games_filters_and_paging(fake: FakeBacklog) -> None:
     assert {g["appid"] for g in page2["games"]}.isdisjoint({g["appid"] for g in r["games"]})
 
 
+async def test_find_games_by_time_left(fake: FakeBacklog) -> None:
+    r = await call("backlog_find_games", {"time_left_max": 3, "play_state": ["played"], "sort": "left"})
+    assert r["exact"] and [g["name"] for g in r["games"]] == ["Celeste"]
+    assert (r["games"][0]["time_left_hours"], r["games"][0]["past_usual_length"]) == (2.8, False)
+    # Rows count against the same measure as the filter: 37 h to complete Celeste, 5.2 h played.
+    r = await call("backlog_find_games", {"query": "celeste", "length_measure": "complete"})
+    assert r["games"][0]["time_left_hours"] == 31.8
+    r = await call("backlog_find_games", {"play_state": ["played"], "sort": "left"})
+    rows = {g["name"]: g for g in r["games"]}
+    assert [g["name"] for g in r["games"]][0] == "Celeste"
+    assert (rows["Hades"]["time_left_hours"], rows["Hades"]["past_usual_length"]) == (None, True)
+    # Unknown length: no estimate, and not "past". Done: nothing is left.
+    r = await call("backlog_find_games", {"query": "destiny", "include_unknown": True})
+    assert (r["games"][0]["time_left_hours"], r["games"][0]["past_usual_length"]) == (None, False)
+    fake.set_lane(504230, "done")
+    r = await call("backlog_find_games", {"query": "celeste"})
+    assert (r["games"][0]["time_left_hours"], r["games"][0]["past_usual_length"]) == (None, False)
+    r = await call("backlog_find_games", {"time_left_max": 3, "play_state": ["played"]})
+    assert (r["exact"], r["relaxed"]) == (False, ["time_left"]) and "dropping: time_left" in r["detail"]
+
+
+async def test_time_left_in_picks_stats_and_detail(fake: FakeBacklog) -> None:
+    r = await call("backlog_suggest_picks", {"time_left_max": 2, "count": 20})
+    assert r["exact"] and r["picks"] and all(0 < p["time_left_hours"] <= 2 for p in r["picks"])
+    # Picks relax like any other filter: nothing has 0 h left.
+    r = await call("backlog_suggest_picks", {"time_left_max": 0})
+    assert (r["exact"], r["relaxed"]) == (False, ["time_left"]) and r["picks"]
+    # A pick's row counts against the search's measure: never launched, so the whole completionist time.
+    hike = (await call("backlog_get_game", {"game": "A Short Hike"}))["game"]
+    assert hike["playtime_hours"] == 0 and hike["hltb"]["complete"] > hike["hltb"]["main"]
+    r = await call("backlog_suggest_picks", {"query": "a short hike", "length_measure": "complete"})
+    assert r["picks"][0]["time_left_hours"] == hike["hltb"]["complete"]
+    every = await call("backlog_get_stats", {"dimension": "deck"})
+    some = await call("backlog_get_stats", {"dimension": "deck", "time_left_max": 5})
+    fewer = await call("backlog_get_stats", {"dimension": "deck", "time_left_max": 5, "length_measure": "complete"})
+    assert 0 < fewer["total"] < some["total"] < every["total"]
+    g = (await call("backlog_get_game", {"game": "Celeste"}))["game"]
+    assert (g["time_left_hours"], g["past_usual_length"]) == (2.8, False)
+
+
+@pytest.mark.parametrize("args", [{"time_left_max": 1001}, {"time_left_max": -1}, {"sort": "soonest"}])
+async def test_time_left_arguments_are_bounded(fake: FakeBacklog, args: dict[str, Any]) -> None:
+    await call_error("backlog_find_games", args)
+
+
 async def test_find_games_relaxes_instead_of_not_found(fake: FakeBacklog) -> None:
     r = await call("backlog_find_games", {"deck": ["unsupported"], "metacritic_min": 99})
     assert (r["exact"], r["relaxed"]) == (False, ["metacritic_min"]) and r["matches"] == 2

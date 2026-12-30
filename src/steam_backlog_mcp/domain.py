@@ -9,6 +9,7 @@ the MCP needs on top:
   LANES, DECK_NAME, TIERS  typed copies of backlog_query's constants (a test pins them equal)
   Filters                  the tools' filter shape: a ``length`` preset and one ``include_unknown``;
                            to_query() turns it into a backlog_query.Filters
+  time_left_hours()        backlog_query's time_left() as a tool row reports it: (hours or None, past its length)
   passes(), picks()        backlog_query's, over the converted filters
   find()                   the list, with the MCP's relaxation names ("metacritic_min") and fuzzy-name
                            step (duplicate names keep the requested sort)
@@ -121,6 +122,7 @@ __all__ = [
     "score_breakdown",
     "sort_games",
     "stats",
+    "time_left_hours",
     "tag_filter",
     "tag_key",
 ]
@@ -150,7 +152,7 @@ StatDimension = Literal[
     "where_played", "metacritic", "reviews", "year", "decade",
 ]  # fmt: skip
 StatMetric = Literal["games", "hours", "never"]
-Sort = Literal["score", "short", "name", "recent", "most", "mc"]
+Sort = Literal["score", "short", "name", "recent", "most", "mc", "left"]
 
 # Typed copies of backlog_query's constants, for the places that need the Literal.
 LANES: tuple[Lane, ...] = ("next", "someday", "skip", "done")
@@ -173,6 +175,7 @@ class Filters:
     length_measure: Measure = "main"
     hours_min: float | None = None  # explicit range; overrides the preset's bounds
     hours_max: float | None = None
+    time_left_max: float | None = None  # hours of time left (length_measure minus playtime) or less
     protondb: tuple[str, ...] = ()
     protondb_min: str | None = None
     metacritic_min: float | None = None
@@ -215,6 +218,8 @@ class Filters:
             names.append("genres")
         if self.has_note is not None:
             names.append("has_note")
+        if self.time_left_max is not None:
+            names.append("time_left")
         if self.length is not None or self.hours_min is not None or self.hours_max is not None:
             names.append("length")
         if self.deck:
@@ -238,6 +243,7 @@ class Filters:
             "tags": {"tags": ()},
             "genres": {"genres": ()},
             "has_note": {"has_note": None},
+            "time_left": {"time_left_max": None},
             "length": {"length": None, "hours_min": None, "hours_max": None},
             "deck": {"deck": ()},
             "play_state": {"play_state": ()},
@@ -264,6 +270,7 @@ class Filters:
             hours_max=hi,
             length_none=self.length == "none",
             length_unknown=unk,
+            left_max=self.time_left_max,
             protondb=self.protondb,
             protondb_unknown=unk,
             protondb_min=self.protondb_min,
@@ -300,6 +307,21 @@ def name_filter(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(k for k in map(name_key, names) if k))
 
 
+def time_left_hours(g: Game, lane: str, measure: Measure = "main") -> tuple[float | None, bool]:
+    """The page's time left for one game, as (hours, past the usual length).
+
+    Hours is the length on ``measure`` minus playtime, to one decimal and never below 0.1 (a few minutes
+    left must not read as 0). It is None when the game is past its length (then the flag is true), when the
+    length is unknown, and when the game is in skip or done. Same rounding as the dashboard's Ask.
+    """
+    left = backlog_query.time_left(g, measure, {g.appid: lane})
+    if left == backlog_query.PAST:
+        return None, True
+    if not isinstance(left, (int, float)):
+        return None, False
+    return max(round(left / 60, 1), 0.1), False
+
+
 def passes(g: Game, f: Filters, triage: Mapping[int, str], notes: Mapping[int, str]) -> bool:
     """The page's passes(). The query is the search box's, applied by find()."""
     return backlog_query.passes(g, f.to_query(), triage, notes)
@@ -326,12 +348,12 @@ def find(
     filters weakest-first until something matches, and say what was relaxed (best practice 1.4)."""
     hits = _filter(games, f, triage, notes, backlog_only=backlog_only)
     if hits or not relax:
-        return FindResult(sort_games(hits, sort, triage, weights=weights))
+        return FindResult(sort_games(hits, sort, triage, weights=weights, dsrc=f.length_measure))
     if f.query.strip():
         pool = _filter(games, f.without("query"), triage, notes, backlog_only=backlog_only)
         close = backlog_query.suggest(f.query, [g.name for g in pool], limit=10)
         rank = {name: i for i, name in enumerate(close)}
-        fuzzy = [g for g in sort_games(pool, sort, triage, weights=weights) if g.name in rank]
+        fuzzy = [g for g in sort_games(pool, sort, triage, weights=weights, dsrc=f.length_measure) if g.name in rank]
         if fuzzy:
             # Closest name first: "did you mean" beats the requested sort here.
             fuzzy.sort(key=lambda g: rank[g.name])
@@ -343,7 +365,9 @@ def find(
         relaxed.append(name)
         hits = _filter(games, current, triage, notes, backlog_only=backlog_only)
         if hits:
-            return FindResult(sort_games(hits, sort, triage, weights=weights), exact=False, relaxed=relaxed)
+            return FindResult(
+                sort_games(hits, sort, triage, weights=weights, dsrc=f.length_measure), exact=False, relaxed=relaxed
+            )
     return FindResult([], exact=False, relaxed=relaxed)
 
 

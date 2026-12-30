@@ -32,9 +32,9 @@ jobs:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     env:
       # The contract tests also run against a real backlog_server.py from steam-backlog-triage,
-      # pinned to its main after PR #20 (score weights, GET /api/prefs). Bump it when the contract changes;
+      # pinned to its main after PR #30 (time left and pace). Bump it when the contract changes;
       # it usually moves with query.lock.
-      BACKLOG_REF: 8ee42b270b5041b740e3be9ac346113fdd0dd08b
+      BACKLOG_REF: 5fc07d415de996bcdf1c3ef6028f054f67d2015c
       BACKLOG_REQUIRE_REAL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
