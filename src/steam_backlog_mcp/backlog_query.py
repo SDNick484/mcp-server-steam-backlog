@@ -47,7 +47,8 @@ LEN_PRESET: dict[str, tuple[float | None, float | None]] = {
     "short": (None, 4.9), "mid": (5, 14.9), "long": (15, 39.9), "epic": (40, None),
 }
 VIEWS = ("backlog", "next", "someday", "played", "closed", "all")
-SORTS = ("score", "short", "name", "recent", "most", "mc", "deckplay")
+SORTS = ("score", "short", "name", "recent", "most", "mc", "deckplay", "left")
+LEFT_OPTS = (2, 5, 10, 20)  # the "Time left" filter's presets, in hours
 SRCS = ("main", "extra", "complete")
 CTRLS = ("full", "partial", "none")
 PLAYS = ("never", "tried", "played")
@@ -349,19 +350,40 @@ def in_backlog(g: Game, triage: Mapping[int, str]) -> bool:
     return play_state(g) != "played" and not is_closed(g, triage)
 
 
-# "In progress" (the page's PROG_RULE / inProgress): launched, not closed, a known length, under 80% of it played, and
-# played within the last year. Unknown length is never in progress. Separate from in_backlog and not part of the score.
-PROG_DONE_FRAC = 0.8
+# "In progress" (the page's PROG_RULE / inProgressAt): launched, not closed, a known length, and played within the last
+# year. Playtime is not compared with the length: a game stays in until it gets Done or Skip. Unknown length is never
+# in progress. Separate from in_backlog and not part of the score.
 PROG_RECENT_DAYS = 365
 clock: Callable[[], float] = time.time  # tests pin it; the page reads Date.now()
 
 
-def in_progress(g: Game, triage: Mapping[int, str]) -> bool:
-    h = length_hours(g)
+def _in_progress_at(g: Game, ln: str, now: float) -> bool:
     return bool(
-        g.playtime > 0 and not is_closed(g, triage) and h and g.playtime < PROG_DONE_FRAC * h * 60
-        and g.last_played > 0 and clock() - g.last_played <= PROG_RECENT_DAYS * 86400
+        g.playtime > 0 and ln not in ("skip", "done") and length_hours(g)
+        and g.last_played > 0 and now - g.last_played <= PROG_RECENT_DAYS * 86400
     )
+
+
+def in_progress(g: Game, triage: Mapping[int, str]) -> bool:
+    return _in_progress_at(g, lane_of(g, triage), clock())
+
+
+# Time left (the page's leftLen / timeLeftFor / timeLeft) is an estimate: the game's length minus playtime.
+PAST = "past"
+
+
+def _time_left_for(g: Game, src: str, ln: str) -> float | str | None:
+    """Minutes left (> 0); PAST at or over the length; None when closed or the length is unknown."""
+    if ln in ("skip", "done"):
+        return None
+    h = _main_len(g, src) if src in SRCS and src != "main" else length_hours(g)
+    if not h:
+        return None
+    return h * 60 - g.playtime if g.playtime < h * 60 else PAST
+
+
+def time_left(g: Game, src: str, triage: Mapping[int, str]) -> float | str | None:
+    return _time_left_for(g, src, lane_of(g, triage))
 
 
 def where_key(g: Game) -> str:
@@ -549,6 +571,7 @@ class Filters:
     hours_max: float | None = None
     length_none: bool = False
     length_unknown: bool = False
+    left_max: float | None = None  # hours of time left or less
     protondb: tuple[str, ...] = ()
     protondb_unknown: bool = False
     protondb_min: str | None = None  # MCP-only; never set from a page state
@@ -599,6 +622,8 @@ class Filters:
             names.append("has_note")
         if self.unknown_only:
             names.append("unknown_only")
+        if self.left_max is not None:
+            names.append("time_left")
         if self.length_none or self.hours_min is not None or self.hours_max is not None:
             names.append("length")
         if self.deck:
@@ -625,6 +650,7 @@ class Filters:
             "genres": {"genres": (), "genres_unknown": False},
             "has_note": {"has_note": None},
             "unknown_only": {"unknown_only": ()},
+            "time_left": {"left_max": None},
             "length": {"hours_min": None, "hours_max": None, "length_none": False, "length_unknown": False},
             "deck": {"deck": ()},
             "play_state": {"play_state": ()},
@@ -658,6 +684,7 @@ def clean(raw: Mapping[str, Any]) -> Filters:
     o = raw or {}
     mc = _js_number(o.get("mc"))
     mcmax = _js_number(o.get("mcmax"))
+    lmax = _js_number(o.get("lmax"))
     gen = o.get("gen")
     q = o.get("q")
     return Filters(
@@ -673,6 +700,7 @@ def clean(raw: Mapping[str, Any]) -> Filters:
         hours_max=_num_in(o.get("dmax"), 0, 1000),
         length_none=o.get("dnone") is True,
         length_unknown=o.get("durUnk") is True,
+        left_max=lmax if lmax in LEFT_OPTS else None,
         protondb=tuple(_pick_in(o.get("pt"), TIERS)),
         protondb_unknown=o.get("ptUnk") is True,
         metacritic_min=mc if mc in MC_OPTS else None,
@@ -719,6 +747,10 @@ def passes(g: Game, f: Filters, triage: Mapping[int, str], notes: Mapping[int, s
             if not f.length_unknown:
                 return False
         elif (f.hours_min is not None and v < f.hours_min) or (f.hours_max is not None and v > f.hours_max):
+            return False
+    if f.left_max is not None:  # unknown and past the usual length never match
+        left = time_left(g, f.length_measure, triage)
+        if not isinstance(left, (int, float)) or left > f.left_max * 60:
             return False
     if f.protondb or f.protondb_min:
         tier = g.proton.tier if g.proton else None
@@ -816,13 +848,18 @@ def _name_sort(g: Game) -> tuple[str, str]:
     return (g.name.casefold(), g.name)
 
 
-def sort_games(games: list[Game], sort: str, triage: Mapping[int, str], *, weights: Weights) -> list[Game]:
+def sort_games(games: list[Game], sort: str, triage: Mapping[int, str], *, weights: Weights,
+               dsrc: str = "main") -> list[Game]:
     """The page's list sort; every comparison falls back to the name."""
     key: Callable[[Game], Any]
     if sort == "short":
         key = lambda g: (length_hours(g) or 1e9, _name_sort(g))  # noqa: E731
     elif sort == "name":
         key = _name_sort
+    elif sort == "left":  # past the usual length and unknown sort together, after every known time
+        def key(g: Game) -> tuple[float, tuple[str, str]]:
+            left = time_left(g, dsrc, triage)
+            return (left if isinstance(left, (int, float)) else math.inf, _name_sort(g))
     elif sort == "recent":
         key = lambda g: (-g.last_played, _name_sort(g))  # noqa: E731
     elif sort == "most":
@@ -850,7 +887,7 @@ def find(games: Sequence[Game], f: Filters, triage: Mapping[int, str], notes: Ma
     first until something matches, and say what was dropped. ``f.view`` is applied and never relaxed."""
     hits = selected(games, f, triage, notes)
     if hits or not relax:
-        return FindResult(sort_games(hits, sort, triage, weights=weights))
+        return FindResult(sort_games(hits, sort, triage, weights=weights, dsrc=f.length_measure))
     if f.query.strip():
         pool = selected(games, f.without("query"), triage, notes)
         close = suggest(f.query, [g.name for g in pool], limit=10)
@@ -866,7 +903,8 @@ def find(games: Sequence[Game], f: Filters, triage: Mapping[int, str], notes: Ma
         relaxed.append(name)
         hits = selected(games, current, triage, notes)
         if hits:
-            return FindResult(sort_games(hits, sort, triage, weights=weights), exact=False, relaxed=relaxed)
+            return FindResult(sort_games(hits, sort, triage, weights=weights, dsrc=f.length_measure),
+                              exact=False, relaxed=relaxed)
     return FindResult([], exact=False, relaxed=relaxed)
 
 
@@ -1038,10 +1076,11 @@ def name_groups(games: Iterable[Game], field_: str) -> dict[str, dict[str, Any]]
 
 def stats_for(games: Sequence[Game], *, dsrc: str = "main", lane_of: Callable[[Game], str] | None = None,
               pub_labels: Mapping[str, str] | None = None, dev_labels: Mapping[str, str] | None = None,
-              tag_labels: Mapping[str, str] | None = None) -> dict:
+              tag_labels: Mapping[str, str] | None = None, now: float | None = None) -> dict:
     """The page's statsFor(): ``{"tiles": {...}, "dims": {gen, pub, dev, tag, deck, pt, ctrl, len, lane, where, mc, rv, year}}``
     with the same camelCase keys; json.dumps of it equals JSON.stringify of the page's result."""
     dsrc = dsrc if dsrc in SRCS else "main"
+    now = clock() if now is None else now
     lane_fn = lane_of if callable(lane_of) else (lambda _g: "")
     if pub_labels is None:
         pub_labels = {k: e["label"] for k, e in name_groups(games, "pub").items()}
@@ -1072,6 +1111,8 @@ def stats_for(games: Sequence[Game], *, dsrc: str = "main", lane_of: Callable[[G
     tiles: dict[str, Any] = {"games": len(games), "minutes": 0, "deckMinutes": 0, "deckGames": 0, "never": 0, "tried": 0,
                              "played": 0, "backlogGames": 0, "backlogWithTime": 0, "backlogHours": 0,
                              "mcMedian": None, "mcCount": 0, "rvMedian": None, "rvCount": 0}
+    inprog: dict[str, Any] = {"games": 0, "minutes": 0, "past": 0}
+    tiles["inprog"] = inprog
     mcs: list[float] = []
     rvs: list[float] = []
     for g in games:
@@ -1087,6 +1128,13 @@ def stats_for(games: Sequence[Game], *, dsrc: str = "main", lane_of: Callable[[G
             if h is not None:
                 tiles["backlogWithTime"] += 1
                 tiles["backlogHours"] += h
+        if _in_progress_at(g, ln, now):
+            inprog["games"] += 1
+            left = _time_left_for(g, dsrc, ln)
+            if left == PAST:
+                inprog["past"] += 1
+            elif left is not None:
+                inprog["minutes"] += left
         if g.metacritic:
             mcs.append(g.metacritic)
         if g.reviews and g.reviews.total > 0 and g.reviews.pct is not None:
@@ -1169,6 +1217,7 @@ def stats_for(games: Sequence[Game], *, dsrc: str = "main", lane_of: Callable[[G
             unk("year", "", "Unknown", g, st)
 
     tiles["backlogHours"] = _round_half_up(tiles["backlogHours"] * 10) / 10
+    inprog["minutes"] = _int_if_whole(inprog["minutes"])
     tiles["mcMedian"], tiles["mcCount"] = _median(mcs), len(mcs)
     tiles["rvMedian"], tiles["rvCount"] = _median(rvs), len(rvs)
 
@@ -1303,7 +1352,7 @@ _INCLUDE_FLAG = {"genres": "genres_unknown", "length": "length_unknown", "proton
 
 def tool_filters(*, query: str | None = None, genres: Any = None, genre_match: str = "any",
                  length: str | None = None, length_measure: str = "main", hours_min: float | None = None,
-                 hours_max: float | None = None, deck: Any = None, protondb: Any = None,
+                 hours_max: float | None = None, time_left_max: float | None = None, deck: Any = None, protondb: Any = None,
                  protondb_min: str | None = None, metacritic_min: Any = None, metacritic_max: Any = None,
                  year_from: Any = None, year_to: Any = None, controller: Any = None, publishers: Any = None,
                  developers: Any = None, tags: Any = None, reviews: Any = None, play_state: Any = None, lane: Any = None,
@@ -1328,6 +1377,8 @@ def tool_filters(*, query: str | None = None, genres: Any = None, genre_match: s
         elif lo is None and hi is None:  # an explicit range overrides the preset
             lo, hi = LEN_PRESET[length]
     kw["hours_min"], kw["hours_max"] = lo, hi
+    if time_left_max is not None:  # any number of hours, not just the page's LEFT_OPTS presets
+        kw["left_max"] = _number("time_left_max", time_left_max, 0, 1000)
     if deck is not None:
         kw["deck"] = tuple(DECK_BY_NAME[x] for x in _enum_list("deck", deck, tuple(DECK_BY_NAME)))
     if protondb is not None:
@@ -1383,11 +1434,15 @@ def _terms(g: Game, lane: str, weights: Weights) -> list[dict[str, Any]]:
     return [{"term": t.term, "label": t.label, "points": t.points} for t in score_breakdown(g, lane, weights=weights)]
 
 
-def _row(g: Game, snap: Snapshot) -> dict[str, Any]:
+def _row(g: Game, snap: Snapshot, dsrc: str = "main") -> dict[str, Any]:
     lane = lane_of(g, snap.triage)
+    left = time_left(g, dsrc, snap.triage)
     return {
         "appid": g.appid, "name": g.name, "year": _int(g.year), "deck": DECK_NAME[g.deck],
         "play_state": play_state(g), "playtime_hours": _hours(g.playtime), "length_hours": length_hours(g),
+        # an estimate; a few minutes left reads 0.1, never 0
+        "time_left_hours": max(_hours(left), 0.1) if isinstance(left, (int, float)) else None,
+        "past_usual_length": left == PAST,
         "metacritic": _int(g.metacritic) if g.metacritic else None,
         "protondb": g.proton.tier if g.proton else None,
         "lane": lane if lane in LANES else None, "has_note": g.appid in snap.notes, "score": score(g, lane, weights=snap.weights),
@@ -1459,7 +1514,7 @@ def find_out(snap: Snapshot, filters: Filters, *, view: str = "all", sort: str =
     res = find(snap.games, replace(filters, view=view), snap.triage, snap.notes, sort=sort, weights=snap.weights)
     page = res.games[offset:offset + limit]
     return {
-        "matches": len(res.games), "offset": offset, "games": [_row(g, snap) for g in page],
+        "matches": len(res.games), "offset": offset, "games": [_row(g, snap, filters.length_measure) for g in page],
         "truncated": offset + len(page) < len(res.games), "exact": res.exact, "relaxed": res.relaxed,
         "fuzzy_query": res.fuzzy_query,
         "detail": f"{len(res.games)} matches; showing {len(page)} from {offset + 1}."
@@ -1484,7 +1539,7 @@ def picks_out(snap: Snapshot, filters: Filters, *, count: int = 6, exclude_next:
     out = []
     for i, g in enumerate(pool[:count], 1):
         lane = lane_of(g, snap.triage)
-        out.append({**_row(g, snap), "rank": i, "score_breakdown": _terms(g, lane, snap.weights),
+        out.append({**_row(g, snap, filters.length_measure), "rank": i, "score_breakdown": _terms(g, lane, snap.weights),
                     "score_explained": explain(score_breakdown(g, lane, weights=snap.weights)), "note": snap.notes.get(g.appid)})
     return {
         "picks": out, "considered": len(pool), "exact": res.exact, "relaxed": res.relaxed,

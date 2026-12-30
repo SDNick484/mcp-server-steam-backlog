@@ -5,8 +5,8 @@ contract tests also run against a real backlog_server.py (``real_backlog``):
 
   BACKLOG_CHECKOUT=/path/to/steam-backlog-triage   use that checkout as it is (e.g. PR A's branch)
   BACKLOG_REF=<branch, tag or sha>                 clone github.com/SDNick484/steam-backlog-triage at it
-                                                   (default: 8ee42b2, triage main after its score
-                                                   weights PR; API 2)
+                                                   (default: 5fc07d4, triage main after its time
+                                                   left and pace PRs; API 2)
   BACKLOG_REQUIRE_REAL=1                           fail instead of skipping when it can't be had (CI)
 """
 
@@ -32,9 +32,9 @@ from steam_backlog_mcp.sim.fake_backlog import FIXTURE, FakeBacklog
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 BACKLOG_REPO = "https://github.com/SDNick484/steam-backlog-triage.git"
-# steam-backlog-triage's main after PR #12 (CLAUDE.md and the pin); keep in step with BACKLOG_REF in
+# steam-backlog-triage's main after PR #30 (time left and pace); keep in step with BACKLOG_REF in
 # .github/workflows/ci.yml. Bump it when the contract changes.
-DEFAULT_BACKLOG_REF = "8ee42b270b5041b740e3be9ac346113fdd0dd08b"
+DEFAULT_BACKLOG_REF = "5fc07d415de996bcdf1c3ef6028f054f67d2015c"
 
 
 # Async tests use anyio's pytest plugin: the MCP SDK's in-process Client needs a fixture's setup

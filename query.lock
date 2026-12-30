@@ -2,7 +2,7 @@
 # the file's path there, where the copy lives here, and the SHA-256 of its bytes. Written by
 # `python scripts/sync_query.py --update`; see that script. Don't edit by hand.
 repo = "SDNick484/steam-backlog-triage"
-commit = "8ee42b270b5041b740e3be9ac346113fdd0dd08b"
+commit = "5fc07d415de996bcdf1c3ef6028f054f67d2015c"
 path = "backlog_query.py"
 dest = "src/steam_backlog_mcp/backlog_query.py"
-sha256 = "64ee53ea600c2db8c79426747fb706f222eb80c0c66dff452a79448cc91f328b"
+sha256 = "1db2a87665ffdbf214b843489a7301e4f7946c862ba44523ca420a1f4e4fdd52"
