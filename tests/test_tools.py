@@ -11,7 +11,7 @@ from typing import Any, get_args
 import pytest
 from mcp import Client
 
-from steam_backlog_mcp import domain, models, server
+from steam_backlog_mcp import backlog_query, domain, models, server
 from steam_backlog_mcp.client import RUN_ERROR_CLASSES
 from steam_backlog_mcp.sim.fake_backlog import FIXTURE, FakeBacklog
 
@@ -144,6 +144,93 @@ async def test_time_left_in_picks_stats_and_detail(fake: FakeBacklog) -> None:
 @pytest.mark.parametrize("args", [{"time_left_max": 1001}, {"time_left_max": -1}, {"sort": "soonest"}])
 async def test_time_left_arguments_are_bounded(fake: FakeBacklog, args: dict[str, Any]) -> None:
     await call_error("backlog_find_games", args)
+
+
+# 2027-01-01 UTC. The in-progress rule is relative to now, so the vendored clock is pinned to keep the fixture stable.
+NOW = 1798761600.0
+
+
+@pytest.fixture
+def pinned_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(backlog_query, "clock", lambda: NOW)
+
+
+def fixture_games() -> list[domain.Game]:
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return [domain.normalize(g, i) for i, g in enumerate(data["games"])]
+
+
+@pytest.mark.parametrize("value", get_args(domain.Progress))
+async def test_find_games_by_progress_matches_the_query_layer(
+    fake: FakeBacklog, pinned_clock: None, value: domain.Progress
+) -> None:
+    q = backlog_query.Filters(view="all", progress=(domain.PROG_KEYS[value],))  # the default view is the backlog
+    want = {g.appid for g in backlog_query.selected(fixture_games(), q, {}, {})}
+    r = await call("backlog_find_games", {"progress": [value], "limit": 100})
+    assert want and r["exact"] and {g["appid"] for g in r["games"]} == want
+
+
+async def test_progress_values_are_any_of(fake: FakeBacklog) -> None:
+    async def ids(*values: str) -> set[int]:
+        r = await call("backlog_find_games", {"progress": list(values), "limit": 100})
+        return {g["appid"] for g in r["games"]}
+
+    assert await ids("deck_only", "mostly_deck") == await ids("deck_only") | await ids("mostly_deck")
+
+
+async def test_in_progress_keeps_games_past_their_usual_length(fake: FakeBacklog, pinned_clock: None) -> None:
+    args = {"progress": ["in_progress"], "sort": "left", "limit": 100}
+    r = await call("backlog_find_games", args)
+    rows = {g["name"]: g for g in r["games"]}
+    assert set(rows) == {
+        "Baldur's Gate 3", "DAVE THE DIVER", "Dead Cells", "Hades", "Sea of Stars", "Slay the Spire",
+        "Stardew Valley", "Vampire Survivors",
+    }  # fmt: skip
+    # Hades is past its main story: still in progress, with no estimate, so it sorts after the games with one.
+    assert (rows["Hades"]["past_usual_length"], rows["Hades"]["time_left_hours"]) == (True, None)
+    assert [g["past_usual_length"] for g in r["games"]] == [False] * 5 + [True] * 3
+    # Done takes a game out.
+    fake.set_lane(1145360, "done")
+    assert "Hades" not in {g["name"] for g in (await call("backlog_find_games", args))["games"]}
+
+
+async def test_deckplay_sort_puts_the_most_deck_time_first(fake: FakeBacklog) -> None:
+    r = await call("backlog_find_games", {"sort": "deckplay", "limit": 11})
+    assert [g["name"] for g in r["games"]] == [
+        "Stardew Valley", "Vampire Survivors", "Hades", "Celeste", "Slay the Spire", "Dead Cells", "Hollow Knight",
+        "DAVE THE DIVER", "Sea of Stars",
+        "A Short Hike", "Baldur's Gate 3",  # no Deck time: by name
+    ]  # fmt: skip
+
+
+async def test_progress_relaxes_after_play_state_and_before_lane(fake: FakeBacklog, pinned_clock: None) -> None:
+    fake.set_lane(1055540, "next")  # A Short Hike: never launched, so not in progress
+    r = await call("backlog_find_games", {"progress": ["in_progress"], "play_state": ["never"], "lane": ["next"]})
+    assert (r["exact"], r["relaxed"]) == (False, ["play_state", "progress"])
+    assert [g["name"] for g in r["games"]] == ["A Short Hike"]
+
+
+async def test_progress_in_picks(fake: FakeBacklog, pinned_clock: None) -> None:
+    # Picks are backlog games only (under 2 h played), so the longer in-progress games aren't candidates.
+    r = await call("backlog_suggest_picks", {"progress": ["in_progress"], "count": 20})
+    assert r["exact"] and {p["name"] for p in r["picks"]} == {
+        "Baldur's Gate 3", "DAVE THE DIVER", "Dead Cells", "Sea of Stars", "Slay the Spire",
+    }  # fmt: skip
+    # Every mostly-elsewhere game is played, so none is a candidate: the filter is dropped and reported.
+    r = await call("backlog_suggest_picks", {"progress": ["mostly_elsewhere"]})
+    assert (r["exact"], r["relaxed"]) == (False, ["progress"]) and r["picks"]
+
+
+async def test_progress_narrows_stats(fake: FakeBacklog) -> None:
+    every = await call("backlog_get_stats", {"dimension": "where_played"})
+    some = await call("backlog_get_stats", {"dimension": "where_played", "progress": ["played_on_deck"]})
+    assert 0 < some["total"] < every["total"]
+    assert not {"Not played", "Never on Deck"} & {row["label"] for row in some["rows"] if row["games"]}
+
+
+@pytest.mark.parametrize("tool", ["backlog_find_games", "backlog_suggest_picks"])
+async def test_progress_argument_takes_only_the_model_names(fake: FakeBacklog, tool: str) -> None:
+    await call_error(tool, {"progress": ["inprog"]})  # the page's key, not the tool's name
 
 
 async def test_find_games_relaxes_instead_of_not_found(fake: FakeBacklog) -> None:

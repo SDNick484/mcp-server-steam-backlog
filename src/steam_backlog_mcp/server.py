@@ -195,6 +195,7 @@ def _filters(
     developers: list[str] | None,
     reviews: list[domain.ReviewLevel] | None,
     play_state: list[domain.PlayState] | None,
+    progress: list[domain.Progress] | None,
     lane: list[domain.LaneOrNone] | None,
     has_note: bool | None,
     include_unknown: bool,
@@ -223,6 +224,7 @@ def _filters(
         developers=domain.name_filter(developers or ()),
         reviews=tuple(reviews or ()),
         play_state=tuple(play_state or ()),
+        progress=tuple(progress or ()),
         lane=tuple(lane or ()),
         has_note=has_note,
         include_unknown=include_unknown,
@@ -323,6 +325,17 @@ PlayStates = Annotated[
     list[domain.PlayState] | None,
     Field(default=None, description="never (0 min), tried (<2 h), played (2 h+)"),
 ]
+ProgressValues = Annotated[
+    list[domain.Progress] | None,
+    Field(
+        default=None,
+        description=(
+            "Any of: in_progress (launched, played in the last year, known length, not skip or done), "
+            "played_on_deck (any Deck time), not_played (0 min); share of playtime on the Deck: deck_only (all), "
+            "mostly_deck (half or more, not all), mostly_elsewhere (under half), never_on_deck (none)"
+        ),
+    ),
+]
 Lanes = Annotated[
     list[domain.LaneOrNone] | None,
     Field(default=None, description="Triage lanes; 'none' = untriaged"),
@@ -420,6 +433,7 @@ def register_read_tools(server: MCPServer) -> None:
         developers: Developers = None,
         reviews: Reviews = None,
         play_state: PlayStates = None,
+        progress: ProgressValues = None,
         lane: Lanes = None,
         has_note: HasNote = None,
         include_unknown: Unknown = False,
@@ -429,7 +443,7 @@ def register_read_tools(server: MCPServer) -> None:
             Field(
                 description=(
                     "score (couch score), short (shortest first), name, recent, most (playtime), mc, "
-                    "left (least time left first)"
+                    "deckplay (most Steam Deck playtime first), left (least time left first)"
                 )
             ),
         ] = "score",
@@ -440,9 +454,9 @@ def register_read_tools(server: MCPServer) -> None:
         <use_case>
         Search and filter the whole Steam library with the dashboard's filters: name or genre words, genres,
         Steam user tags, publishers, developers, Steam review levels, HowLongToBeat length, ProtonDB tier,
-        Metacritic, release year, Steam Deck rating, controller support, play state, triage lane
-        (list/bucket/shelf) and notes. Use it to find a game's app id before changing it,
-        or to answer questions like "which Verified RPGs have I never played?".
+        Metacritic, release year, Steam Deck rating, controller support, play state, progress (in the
+        middle of, where it was played), triage lane (list/bucket/shelf) and notes. Use it to find a game's
+        app id before changing it, or to answer questions like "which Verified RPGs have I never played?".
         </use_case>
         <important_notes>
         - Filters combine with AND. Games with no data for a filter are excluded unless include_unknown.
@@ -458,17 +472,20 @@ def register_read_tools(server: MCPServer) -> None:
           a game played past its usual length has past_usual_length=true instead and never matches, and
           neither does a game of unknown length or one in skip or done. sort="left" puts the least left first.
           Time left counts against length_measure; length_hours is always the main story (else main + extras).
+        - "What am I in the middle of?": progress=["in_progress"]. A game stays in progress past its usual length,
+          until it's marked done or skip. "What have I mostly played on the Deck?":
+          progress=["deck_only", "mostly_deck"], sort="deckplay". include_unknown doesn't widen progress.
         - When nothing matches, it returns the closest games instead (exact=false) and says which filters it
           dropped (relaxed) or that it matched the name loosely (fuzzy_query). Tell the user that.
         - To recommend what to play, use backlog_suggest_picks instead: it ranks and explains.
         </important_notes>
-        <example>backlog_find_games(tags=["soulslike"], deck=["verified"], play_state=["never"], sort="short")</example>
+        <example>backlog_find_games(progress=["in_progress"], sort="left")</example>
         """
         f = _filters(
             query, genres, genre_match, length, length_measure, hours_min, hours_max, time_left_max, protondb,
             protondb_min,
             metacritic_min, metacritic_max, year_from, year_to, deck, controller, tags, publishers, developers,
-            reviews, play_state, lane, has_note, include_unknown,
+            reviews, play_state, progress, lane, has_note, include_unknown,
         )  # fmt: skip
         v = await view()
         res = domain.find(v.lib.games, f, v.triage, v.notes, sort=sort, backlog_only=backlog_only, weights=v.weights)
@@ -519,6 +536,7 @@ def register_read_tools(server: MCPServer) -> None:
         developers: Developers = None,
         reviews: Reviews = None,
         play_state: PlayStates = None,
+        progress: ProgressValues = None,
         lane: Lanes = None,
         has_note: HasNote = None,
         include_unknown: Unknown = False,
@@ -545,7 +563,7 @@ def register_read_tools(server: MCPServer) -> None:
             query, genres, genre_match, length, length_measure, hours_min, hours_max, time_left_max, protondb,
             protondb_min,
             metacritic_min, metacritic_max, year_from, year_to, deck, controller, tags, publishers, developers,
-            reviews, play_state, lane, has_note, include_unknown,
+            reviews, play_state, progress, lane, has_note, include_unknown,
         )  # fmt: skip
         v = await view()
         res = domain.stats(
@@ -611,6 +629,7 @@ def register_read_tools(server: MCPServer) -> None:
         developers: Developers = None,
         reviews: Reviews = None,
         play_state: PlayStates = None,
+        progress: ProgressValues = None,
         has_note: HasNote = None,
         include_unknown: Unknown = False,
     ) -> m.PicksOut:
@@ -623,7 +642,8 @@ def register_read_tools(server: MCPServer) -> None:
         <important_notes>
         - Only backlog games (unplayed and not in skip or done). It takes the same filters as backlog_find_games,
           including publishers, developers, Steam review levels and time_left_max (hours left to finish).
-          For games already started, use backlog_find_games with play_state=["tried", "played"], sort="left".
+          For what the user is in the middle of, use backlog_find_games with progress=["in_progress"], sort="left":
+          here progress=["in_progress"] only reaches games under 2 h played.
         - tags are Steam user tags, spelled loosely ("soulslike" finds Souls-like); a game passes with any of them.
           A game with no tag data has unknown tags, not "no tags": include_unknown keeps it.
         - Ranked by score alone, exactly like the dashboard's Couch picks. Up next games get +100, which usually
@@ -631,13 +651,13 @@ def register_read_tools(server: MCPServer) -> None:
         - Explain picks from score_breakdown; don't invent reasons, lengths or ratings.
         - If the filters leave nothing, the closest picks come back with exact=false and the dropped filters.
         </important_notes>
-        <example>backlog_suggest_picks(count=3, deck=["verified"], hours_max=10)</example>
+        <example>backlog_suggest_picks(count=3, progress=["not_played"], deck=["verified"], hours_max=10)</example>
         """
         f = _filters(
             query, genres, genre_match, length, length_measure, hours_min, hours_max, time_left_max, protondb,
             protondb_min,
             metacritic_min, metacritic_max, year_from, year_to, deck, controller, tags, publishers, developers,
-            reviews, play_state, None, has_note, include_unknown,
+            reviews, play_state, progress, None, has_note, include_unknown,
         )  # fmt: skip
         v = await view()
         pool = domain.picks(v.lib.games, f, v.triage, v.notes, exclude_next=exclude_next, weights=v.weights)
