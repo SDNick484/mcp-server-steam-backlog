@@ -435,6 +435,21 @@ def test_passes_applies_the_new_filters_directly() -> None:
     assert not domain.passes(hotline, replace(f, metacritic_max=10), {}, {})
 
 
+def test_progress_and_sort_literals_match_backlog_query() -> None:
+    assert get_args(domain.Sort) == backlog_query.SORTS
+    # The tools' names differ from the page's keys; the map covers both sides, in order.
+    assert tuple(domain.PROG_KEYS) == get_args(domain.Progress)
+    assert tuple(domain.PROG_KEYS.values()) == backlog_query.PROGS
+
+
+def test_progress_maps_to_the_query_and_relaxes_between_play_state_and_lane() -> None:
+    f = domain.Filters(progress=("in_progress", "played_on_deck"), play_state=("never",), lane=("next",))
+    assert f.to_query().progress == ("inprog", "deck")
+    assert domain.Filters().to_query().progress == ()
+    assert f.active() == ["play_state", "progress", "lane"] == f.to_query().active()
+    assert f.without("progress").active() == ["play_state", "lane"]
+
+
 def test_stat_dimension_literal_matches_the_vendored_dimensions() -> None:
     assert get_args(domain.StatDimension) == tuple(backlog_query._STAT_DIM)
 

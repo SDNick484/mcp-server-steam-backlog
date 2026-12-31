@@ -715,6 +715,10 @@ constraint. The order matches steam-backlog-triage's `backlog_query.py`.
 before `length`, as in `backlog_query.py`. It needs nothing new from the API: it is the length on the
 chosen measure minus `playtime`, computed by the vendored `backlog_query.time_left`.
 
+**Progress** (MCP argument and relaxation name `progress`) is dropped after `play_state` and before `lane`,
+as in `backlog_query.py`. It needs nothing new from the API: `in_progress` and the where-played values are
+computed by the vendored `backlog_query` from `playtime`, `deckPlaytime`, `lastPlayed`, HLTB and triage.
+
 ### 6.8 Publishers, developers and reviews (not part of the score)
 
 Not in `SCORING.md`: none of these change the score. Additive: the export's `schema` stays 2 and
