@@ -89,7 +89,9 @@ __all__ = [
     "LenBucket",
     "Measure",
     "Overview",
+    "PROG_KEYS",
     "PlayState",
+    "Progress",
     "Proton",
     "Resolved",
     "ReviewLevel",
@@ -152,12 +154,27 @@ StatDimension = Literal[
     "where_played", "metacritic", "reviews", "year", "decade",
 ]  # fmt: skip
 StatMetric = Literal["games", "hours", "never"]
-Sort = Literal["score", "short", "name", "recent", "most", "mc", "left"]
+Sort = Literal["score", "short", "name", "recent", "most", "mc", "deckplay", "left"]
+Progress = Literal[
+    "in_progress", "played_on_deck", "not_played", "deck_only", "mostly_deck", "mostly_elsewhere", "never_on_deck",
+]  # fmt: skip
 
 # Typed copies of backlog_query's constants, for the places that need the Literal.
 LANES: tuple[Lane, ...] = ("next", "someday", "skip", "done")
 DECK_NAME: dict[int, DeckName] = {3: "verified", 2: "playable", 1: "unsupported", 0: "unknown"}
 TIERS: tuple[Tier, ...] = ("native", "platinum", "gold", "silver", "bronze", "borked", "pending")
+# The one place the tools' progress names become backlog_query's PROGS keys. The page's keys ("inprog",
+# "mostelse") are terse; a model picks the right value from a name that says what it means. The last five
+# follow the labels of the where_played statistic.
+PROG_KEYS: dict[Progress, str] = {
+    "in_progress": "inprog",
+    "played_on_deck": "deck",
+    "not_played": "unstarted",
+    "deck_only": "deckonly",
+    "mostly_deck": "mostdeck",
+    "mostly_elsewhere": "mostelse",
+    "never_on_deck": "nodeck",
+}
 
 
 # --------------------------------------------------------------------------- filters
@@ -189,6 +206,7 @@ class Filters:
     publishers: tuple[str, ...] = ()  # name_key() keys, not names: build with name_filter()
     developers: tuple[str, ...] = ()  # likewise
     play_state: tuple[str, ...] = ()
+    progress: tuple[Progress, ...] = ()  # any of; to_query() maps them through PROG_KEYS
     lane: tuple[str, ...] = ()  # "none" = untriaged
     has_note: bool | None = None
     include_unknown: bool = False
@@ -226,6 +244,8 @@ class Filters:
             names.append("deck")
         if self.play_state:
             names.append("play_state")
+        if self.progress:
+            names.append("progress")
         if self.lane:
             names.append("lane")
         return names
@@ -247,6 +267,7 @@ class Filters:
             "length": {"length": None, "hours_min": None, "hours_max": None},
             "deck": {"deck": ()},
             "play_state": {"play_state": ()},
+            "progress": {"progress": ()},
             "lane": {"lane": ()},
             "query": {"query": ""},
         }
@@ -291,6 +312,7 @@ class Filters:
             reviews=self.reviews,
             reviews_unknown=unk,
             play_state=self.play_state,
+            progress=tuple(PROG_KEYS[p] for p in self.progress),
             lane=self.lane,
             has_note=self.has_note,
         )
